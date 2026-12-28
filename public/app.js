@@ -448,6 +448,18 @@
     document.querySelectorAll('a[href^="#"]:not([data-action])').forEach(a => { const n = a.getAttribute('href').slice(1); if (routes[n]) a.setAttribute('href', BASE + n); });
   }
 
+  /* ---------- Coming soon (switched on/off in the admin panel) ---------- */
+  const soonOn = () => db.site.comingSoon !== false;          // on until an admin switches it off
+  const soonFor = name => soonOn() && !isAdmin() && name !== 'admin';
+  function viewSoon() {
+    const links = [['facebook', 'Facebook'], ['instagram', 'Instagram']].filter(([k]) => db.site[k])
+      .map(([k, n]) => `<a href="${esc(safeUrl(db.site[k]))}" target="_blank" rel="noopener">${n}</a>`);
+    if (db.site.contactEmail) links.push(`<a href="mailto:${esc(db.site.contactEmail)}">Email us</a>`);
+    return `<section class="soon"><img src="acbu-logo.png" alt="ACBU logo">
+      <h1>Coming soon</h1><p>${esc(db.site.soonText || 'Our new website is on its way.')}</p>
+      <p class="soon-tag">${esc(db.site.tagline || '')}</p><div class="soon-links">${links.join('')}</div></section>`;
+  }
+
   async function rerender() {
     const name = routes[currentRoute()] ? currentRoute() : 'about';
     clearInterval(heroTimer);
@@ -455,7 +467,11 @@
     if (name === 'admin' && isAdmin()) await loadAdminCache();
     buildNav(name);
     updateBrand();
-    document.title = (routes[name].label ? routes[name].label + ' | ' : '') + ((db.site && db.site.name) || 'ACBU');
+    const soon = soonFor(name);
+    document.body.classList.toggle('is-soon', soon);
+    document.body.classList.remove('booting');
+    document.title = (!soon && routes[name].label ? routes[name].label + ' | ' : '') + ((db.site && db.site.name) || 'ACBU');
+    if (soon) { app.innerHTML = viewSoon(); return; }
     app.innerHTML = (HAS_CRYPTO ? '' : `<div class="wrap" style="padding-top:20px"><div class="note">Encryption is unavailable here. Open the site over https:// or http://localhost so sign-up and requests can work.</div></div>`) + routes[name].render();
     startHero();
     fixLinks();
@@ -464,7 +480,7 @@
 
   async function render() {
     const name = currentRoute();
-    if (routes[name] && routes[name].auth && !member()) { toast('Please log in to view this page'); state.memberFocus = 'loginCard'; go('member'); return; }
+    if (routes[name] && routes[name].auth && !member() && !soonFor(name)) { toast('Please log in to view this page'); state.memberFocus = 'loginCard'; go('member'); return; }
     await rerender();
     window.scrollTo(0, 0);
   }
@@ -810,6 +826,9 @@
 
     return pageTop('Restricted', 'Admin panel', 'Edit everything shown on the site. Changes save automatically.') + `<div class="wrap page" style="padding-top:0">
       ${db.crypto && db.crypto.defaultPw ? `<div class="note"><b>Change the default admin password now</b> (Settings tab). Anyone who knows the default could unlock the encrypted data.</div>` : ''}
+      <div class="a-section card"><h2>Coming soon page: ${soonOn() ? 'ON' : 'OFF'} <button class="btn small maroon" data-action="soonToggle">${soonOn() ? 'Switch off and show the site' : 'Switch on and hide the site'}</button></h2>
+        <p class="muted">${soonOn() ? 'Visitors see only the coming soon page. You can still edit the site while logged in here.' : 'Visitors can see the full website.'}</p>
+        <div class="row">${fieldHtml('site.soonText', undefined, { l: 'Message on the coming soon page' }, db.site.soonText || '')}</div></div>
       <div class="admin-tabs">${ADMIN_TABS.map(([k, l]) => `<button class="pill ${t === k ? 'active' : ''}" data-action="adminTab" data-tab="${k}">${l}${(k === 'members' && pendingM) ? ` (${pendingM})` : ''}${(k === 'requests' && pendingR) ? ` (${pendingR})` : ''}</button>`).join('')}
         <button class="pill" data-action="adminlogout" style="margin-left:auto">Lock &amp; log out</button></div>${body}</div>`;
   }
@@ -824,6 +843,7 @@
       case 'goLogin': state.memberFocus = 'loginCard'; stay(); break;
       case 'goRegister': state.memberFocus = 'signupCard'; stay(); break;
       case 'adminTab': state.adminTab = b.dataset.tab; rerender(); break;
+      case 'soonToggle': db.site.comingSoon = !soonOn(); save(); rerender(); break;
       case 'themeReset': db.theme[b.dataset.k] = ''; save(); rerender(); break;
       case 'themeResetAll': db.theme = { heading: '', text: '', banner: '', menu: '' }; save(); rerender(); break;
       case 'adminLb': state.adminLb = +b.dataset.i; rerender(); break;
