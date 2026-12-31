@@ -16,6 +16,9 @@
   const LB_MEDIA = [['si', 'Sinhala medium'], ['en', 'English medium']];
   const LB_DIVS = [['senior', 'Senior'], ['intermediate', 'Intermediate'], ['junior', 'Junior']];
   const lbLists = () => { const o = {}; LB_MEDIA.forEach(([m]) => LB_DIVS.forEach(([d]) => { o[m + '_' + d] = []; })); return o; };
+  const themeBlank = () => ({ heading: '', text: '', banner: '', menu: '', panel: '', accent: '', pagebg: '' });
+  const ARCH_TYPES = ['Video', 'Photo', 'Document', 'Audio', 'Other'];
+  const INTERNAL_LINK = /^\/?(isac|about|news|projects|sports|archives|compere)\/?$/i;
   const lbBoards = () => [1, 2, 3, 4, 5].map(n => ({ title: 'Leaderboard ' + n, lists: lbLists() }));
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -123,6 +126,8 @@
   const FB_CFG = window.ACBU_FIREBASE || {};
   const FB_ON = !!(FB_CFG.apiKey && FB_CFG.projectId);
   const FB_VER = '10.12.2';
+  const PREVIEW = /[?&]preview=1/.test(location.search);   // the admin's draft preview opens the site with ?preview=1
+  const Q = PREVIEW ? '?preview=1' : '';
   let fb = null, remoteOk = false, lastStamp = 0;
   async function fbInit() {
     if (fb || !FB_ON) return fb;
@@ -154,37 +159,62 @@
   }
   const imgHash = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s))).slice(0, 40);
   const IMG_REF = /^img:[0-9a-f]{40}$/;
-  const publicCopy = () => { const { members, requests, crypto: _c, ...pub } = db; return JSON.parse(JSON.stringify(pub)); };
+  const publicCopy = () => { const { members, requests, crypto: _c, archives, ...pub } = db; return JSON.parse(JSON.stringify(pub)); };
 
   // Photos are stored one per document and the page text points to them by hash (Firestore documents max out at 1 MB).
-  async function pushPublic() {
-    if (!FB_ON || !fb || !isAdmin()) return;
-    if (!remoteOk) throw new Error('Site content did not load from the server. Refresh the page and try again.');
-    const pub = publicCopy();
-    await walk(pub, async s => {
-      if (!/^data:image\//.test(s)) return s;
-      if (s.length > 950000) throw new Error('One of the photos is too large. Please upload a smaller one.');
-      const h = await imgHash(s);
-      if ((await idb.get(h)) === undefined) { await fb.f.setDoc(fdoc('images', h), { d: s }); idb.set(h, s); }
-      return 'img:' + h;
-    });
-    lastStamp = Date.now();
-    await fb.f.setDoc(fdoc('site', 'content'), { json: JSON.stringify(pub), updated: lastStamp });
+  async function imageToRef(s) {
+    if (!/^data:image\//.test(s)) return s;
+    if (s.length > 950000) throw new Error('One of the photos is too large. Please upload a smaller one.');
+    const h = await imgHash(s);
+    if ((await idb.get(h)) === undefined) { await fb.f.setDoc(fdoc('images', h), { d: s }); idb.set(h, s); }
+    return 'img:' + h;
   }
-  let pushT, pushBusy = false, pushAgain = false;
+  async function buildPublicJson() { const pub = publicCopy(); await walk(pub, imageToRef); return JSON.stringify(pub); }
+  let lastJson = '';
+  // Edits are saved as a private draft; "Publish changes" copies the draft to the live site.
+  async function pushPublic(goLive) {
+    if (!FB_ON || !fb || !isAdmin()) return false;
+    if (!remoteOk) throw new Error('Site content did not load from the server. Refresh the page and try again.');
+    const json = await buildPublicJson();
+    if (!goLive && json === lastJson) return false;
+    const stamp = Date.now();
+    await fb.f.setDoc(fdoc('private', 'draft'), { json, updated: stamp });
+    if (goLive) { await fb.f.setDoc(fdoc('site', 'content'), { json, updated: stamp }); lastStamp = stamp; }
+    lastJson = json;
+    return true;
+  }
+  let pushT = null, pushBusy = false, pushAgain = false, pubState = 'live';
+  const pubBarInner = () => {
+    const label = { live: 'Everything is published.', draft: 'Changes saved as a draft. Visitors cannot see them until you publish.', saving: 'Publishing…', error: 'Could not save. Check your connection.' }[pubState];
+    return `<span class="pubdot ${pubState}"></span><span class="pubtext">${label}</span>
+      <button class="btn small ghost" data-action="preview">Preview site</button>
+      <button class="btn small maroon" data-action="publish" ${pubState === 'live' || pubState === 'saving' ? 'disabled' : ''}>Publish changes</button>`;
+  };
+  function setPubState(s) { pubState = s; const el = document.getElementById('pubBar'); if (el) el.innerHTML = pubBarInner(); }
   function schedulePush() { if (FB_ON && isAdmin()) { clearTimeout(pushT); pushT = setTimeout(runPush, 1200); } }
   async function runPush() {
+    pushT = null;
     if (pushBusy) { pushAgain = true; return; }
     pushBusy = true;
-    try { await pushPublic(); toast('Saved online'); }
-    catch (err) { console.error(err); toast('Could not save online: ' + (err.message || err.code)); }
+    try { const changed = await pushPublic(false); if (changed) setPubState('draft'); }
+    catch (err) { console.error(err); setPubState('error'); toast('Could not save online: ' + (err.message || err.code)); }
     pushBusy = false;
     if (pushAgain) { pushAgain = false; schedulePush(); }
   }
-  async function applyContent(json) {
-    const pub = JSON.parse(json);
+  async function flushDraft() {
+    if (pushT) { clearTimeout(pushT); await runPush(); }
+    while (pushBusy || pushT) await new Promise(r => setTimeout(r, 150));
+  }
+  async function publishNow() {
+    await flushDraft();
+    setPubState('saving');
+    try { await pushPublic(true); setPubState('live'); toast('Published. Visitors can see your changes now.'); }
+    catch (err) { console.error(err); setPubState('draft'); toast('Could not publish: ' + (err.message || err.code)); }
+  }
+  async function resolveRefs(obj) {
     const refs = new Set();
-    await walk(pub, async s => { if (IMG_REF.test(s)) refs.add(s.slice(4)); return s; });
+    await walk(obj, async s => { if (IMG_REF.test(s)) refs.add(s.slice(4)); return s; });
+    if (!refs.size) return;
     const imgs = {};
     await Promise.all([...refs].map(async h => {
       let d = await idb.get(h);
@@ -193,10 +223,60 @@
       }
       imgs[h] = d || '';
     }));
-    await walk(pub, async s => IMG_REF.test(s) ? imgs[s.slice(4)] : s);
-    const keep = { members: db.members || [], requests: db.requests || [], crypto: db.crypto || null };
+    await walk(obj, async s => IMG_REF.test(s) ? imgs[s.slice(4)] : s);
+  }
+  async function applyContent(json) {
+    const pub = JSON.parse(json);
+    const lazy = pub.isac; delete pub.isac;          // the ISAC page photos load only when that page is opened
+    await resolveRefs(pub);
+    const keep = { members: db.members || [], requests: db.requests || [], crypto: db.crypto || null, archives: db.archives || [] };
     db = Object.assign(defaults(), pub, keep);
+    if (lazy) db.isac = lazy;
+    state.isacReady = false;
     migrate();
+  }
+  async function ensureIsac() {
+    if (!FB_ON || state.isacReady) return;
+    try { await resolveRefs(db.isac); } catch (err) { console.error(err); }
+    state.isacReady = true;
+  }
+
+  /* ---------- Archives: their own Firestore collection, edited in Admin > Archives ---------- */
+  let archLoaded = false, archFull = false, archBusy = false, archSnap = {}, archT = null;
+  async function loadArchives(full) {
+    if (!FB_ON) { archLoaded = true; archFull = true; return; }
+    if (!archLoaded) {
+      try {
+        const snap = await fb.f.getDocs(fb.f.collection(fb.db, 'archives'));
+        db.archives = snap.docs.map(x => ({ ...x.data(), id: x.id }));
+      } catch (err) { console.error(err); state.archError = true; db.archives = db.archives || []; }
+      archLoaded = true;
+    }
+    if (full && !archFull && !state.archError) {
+      await resolveRefs(db.archives);
+      archFull = true; archSnap = {};
+      db.archives.forEach(x => { archSnap[x.id] = JSON.stringify(x); });
+    }
+  }
+  function scheduleArchiveSync() { if (FB_ON && isAdmin() && archFull) { clearTimeout(archT); archT = setTimeout(syncArchives, 1200); } }
+  async function syncArchives() {
+    if (archBusy) { scheduleArchiveSync(); return; }
+    archBusy = true;
+    try {
+      const cur = new Map(db.archives.map(x => [x.id, x]));
+      for (const id of Object.keys(archSnap)) if (!cur.has(id)) { await fb.f.deleteDoc(fdoc('archives', id)); delete archSnap[id]; }
+      let n = 0;
+      for (const [id, item] of cur) {
+        const s = JSON.stringify(item);
+        if (archSnap[id] === s) continue;
+        const d = JSON.parse(s); delete d.id;
+        await walk(d, imageToRef);
+        await fb.f.setDoc(fdoc('archives', id), d);
+        archSnap[id] = s; n++;
+      }
+      if (n) toast('Archive saved');
+    } catch (err) { console.error(err); toast('Could not save the archive: ' + (err.message || err.code)); }
+    archBusy = false;
   }
   async function publishCrypto() {
     const c = db.crypto;
@@ -219,16 +299,19 @@
     try {
       await Promise.race([(async () => {
         await fbInit();
-        const [cs, ks] = await Promise.all([fb.f.getDoc(fdoc('site', 'content')), fb.f.getDoc(fdoc('site', 'crypto'))]);
+        if (PREVIEW) await new Promise(res => { let un; un = fb.a.onAuthStateChanged(fb.auth, () => { if (un) un(); res(); }); });
+        const [cs0, ks] = await Promise.all([fb.f.getDoc(fdoc('site', 'content')), fb.f.getDoc(fdoc('site', 'crypto'))]);
+        let cs = cs0;
+        if (PREVIEW && fb.auth.currentUser && fb.auth.currentUser.email === FB_CFG.adminEmail) { const ds = await fb.f.getDoc(fdoc('private', 'draft')); if (ds.exists()) cs = ds; }
         if (ks.exists()) db.crypto = Object.assign({ defaultPw: false }, ks.data());
-        if (cs.exists()) { lastStamp = cs.data().updated || 0; await applyContent(cs.data().json); } else migrate();
+        if (cs.exists()) { lastStamp = cs0.exists() ? (cs0.data().updated || 0) : 0; await applyContent(cs.data().json); } else migrate();
         remoteOk = true;
       })(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 9000))]);
-      startLive();
+      if (!PREVIEW) startLive();
     } catch (err) { console.error(err); migrate(); toast('Could not reach the server. Showing the default content.'); }
     try {
       const s = JSON.parse(sessionStorage.getItem(SESSION_KEY));
-      if (s && remoteOk) { const snap = await fb.f.getDoc(fdoc('members', s.id)); if (!snap.exists() || snap.data().status !== 'approved') sessionStorage.removeItem(SESSION_KEY); }
+      if (s && remoteOk && !PREVIEW) { const snap = await fb.f.getDoc(fdoc('members', s.id)); if (!snap.exists() || snap.data().status !== 'approved') sessionStorage.removeItem(SESSION_KEY); }
     } catch { sessionStorage.removeItem(SESSION_KEY); }
   }
   // visitors see new scores and posts within seconds, without refreshing
@@ -290,7 +373,9 @@
       projects: [{ id: uid(), title: 'Sample Project', status: 'Ongoing', description: 'Describe the project, its goals and how members can get involved.', image: '', link: '' }],
       resources: [{ id: uid(), title: 'Sample Resource', category: 'General', description: 'Add links to documents, recordings, guides and more.', link: '' }],
       leaderboard: [],
-      theme: { heading: '', text: '', banner: '', menu: '' },
+      archives: [],
+      isac: { title: 'ISAC', tagline: 'Organised by the Broadcasting Unit of Ananda College', about: '', siteUrl: 'https://isac.acbuonline.lk', history: [], winners: [], gallery: [] },
+      theme: themeBlank(),
       leaderboards: lbBoards(),
       requests: [],
       members: []
@@ -307,6 +392,15 @@
     const root = document.documentElement.style;
     root.setProperty('--heading', ok(t.heading));
     root.setProperty('--body-text', ok(t.text));
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const mixc = (h, to, p) => '#' + rgb(h).map((v, i) => Math.round(v + (to[i] - v) * p).toString(16).padStart(2, '0')).join('');
+    const pc = ok(t.panel);
+    root.setProperty('--maroon', pc);
+    root.setProperty('--maroon-d', pc ? mixc(pc, [0, 0, 0], .3) : '');
+    root.setProperty('--maroon-l', pc ? mixc(pc, [255, 255, 255], .16) : '');
+    root.setProperty('--gold', ok(t.accent));
+    root.setProperty('--gold-d', ok(t.accent) ? mixc(ok(t.accent), [0, 0, 0], .15) : '');
+    root.setProperty('--bg', ok(t.pagebg));
     let css = '';
     if (ok(t.banner)) css += `.hero-text h1, .hero-text p, .page-banner h1, .page-banner .banner-title, .banner-sub { color: ${ok(t.banner)} !important; }`;
     if (ok(t.menu)) css += `.nav a, .nav a:hover, .nav a.active, .act-link, .brand-text strong, .brand-text small, .nav-toggle { color: ${ok(t.menu)} !important; } .nav a:hover, .nav a.active { border-bottom-color: ${ok(t.menu)} !important; }`;
@@ -317,14 +411,21 @@
 
   function save() {
     applyTheme();
-    if (FB_ON) { schedulePush(); return true; }
+    if (FB_ON) { schedulePush(); scheduleArchiveSync(); return true; }
     try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
     catch { toast('Storage is full. Remove some images or export a backup.'); return false; }
   }
   function migrate() {
     if (db.site && /^welcome to our community$/i.test(db.site.tagline || '')) db.site.tagline = TAGLINE;
     if (!db.sports) db.sports = defaults().sports;
-    db.theme = Object.assign({ heading: '', text: '', banner: '', menu: '' }, db.theme || {});
+    db.theme = Object.assign(themeBlank(), db.theme || {});
+    db.isac = Object.assign(defaults().isac, db.isac || {});
+    ['history', 'winners', 'gallery'].forEach(k => { if (!Array.isArray(db.isac[k])) db.isac[k] = []; });
+    if (!Array.isArray(db.archives)) db.archives = [];
+    if (!db.isacProjectAdded) {
+      db.isacProjectAdded = true;
+      if (!db.projects.some(p => /isac/i.test(p.title))) db.projects.push({ id: uid(), title: 'ISAC', status: 'Ongoing', description: 'The story of ISAC: its history, past winners and results, and the photo gallery.', image: '', link: '/isac' });
+    }
     if (!Array.isArray(db.leaderboards)) db.leaderboards = lbBoards();
     while (db.leaderboards.length < 5) db.leaderboards.push(lbBoards()[db.leaderboards.length]);
     db.leaderboards.forEach((b, i) => { b.title = b.title || 'Leaderboard ' + (i + 1); b.lists = Object.assign(lbLists(), b.lists || {}); });
@@ -387,7 +488,7 @@
 
   /* ---------- Routing ---------- */
   const app = $('#app');
-  const state = { adminTab: 'hero', memberFocus: '', adminLb: 0 };
+  const state = { adminTab: 'hero', memberFocus: '', adminLb: 0, archQ: '', archType: 'All', archYear: '', archShown: 24 };
   let heroTimer = null;
 
   const routes = {
@@ -395,6 +496,8 @@
     news: { label: 'News', render: viewNews },
     projects: { label: 'Projects', render: viewProjects },
     sports: { label: 'ACBU Sports', render: viewSports },
+    archives: { label: 'Archives', render: viewArchives },
+    isac: { render: viewIsac },
     resources: { label: 'ACBU Online Resources', auth: true, render: viewResources },
     leaderboard: { label: 'CDP Leaderboard', auth: true, render: viewLeaderboard },
     compere: { label: 'Request Comperes', render: viewCompere },
@@ -443,14 +546,14 @@
     const h = location.hash.slice(1);       // old-style links such as /#news still work
     return routes[h] ? h : 'about';
   };
-  function go(name) { history.pushState(null, '', BASE + name); render(); }
+  function go(name) { history.pushState(null, '', BASE + name + Q); render(); }
   function fixLinks() {
-    document.querySelectorAll('a[href^="#"]:not([data-action])').forEach(a => { const n = a.getAttribute('href').slice(1); if (routes[n]) a.setAttribute('href', BASE + n); });
+    document.querySelectorAll('a[href^="#"]:not([data-action])').forEach(a => { const n = a.getAttribute('href').slice(1); if (routes[n]) a.setAttribute('href', BASE + n + Q); });
   }
 
   /* ---------- Coming soon (switched on/off in the admin panel) ---------- */
   const soonOn = () => db.site.comingSoon !== false;          // on until an admin switches it off
-  const soonFor = name => soonOn() && !isAdmin() && name !== 'admin';
+  const soonFor = name => soonOn() && !isAdmin() && !PREVIEW && name !== 'admin';
   function viewSoon() {
     const links = [['facebook', 'Facebook'], ['instagram', 'Instagram']].filter(([k]) => db.site[k])
       .map(([k, n]) => `<a href="${esc(safeUrl(db.site[k]))}" target="_blank" rel="noopener">${n}</a>`);
@@ -464,7 +567,11 @@
     const name = routes[currentRoute()] ? currentRoute() : 'about';
     clearInterval(heroTimer);
     applyTheme();
-    if (name === 'admin' && isAdmin()) await loadAdminCache();
+    if (name === 'admin' && isAdmin()) {
+      if (state.adminTab === 'isac') await ensureIsac();
+      if (state.adminTab === 'archives') { try { await loadArchives(true); } catch (err) { console.error(err); } }
+      await loadAdminCache();
+    }
     buildNav(name);
     updateBrand();
     const soon = soonFor(name);
@@ -480,7 +587,7 @@
 
   async function render() {
     const name = currentRoute();
-    if (routes[name] && routes[name].auth && !member() && !soonFor(name)) { toast('Please log in to view this page'); state.memberFocus = 'loginCard'; go('member'); return; }
+    if (routes[name] && routes[name].auth && !member() && !PREVIEW && !soonFor(name)) { toast('Please log in to view this page'); state.memberFocus = 'loginCard'; go('member'); return; }
     await rerender();
     window.scrollTo(0, 0);
   }
@@ -499,7 +606,7 @@
   }
 
   const secHead = (eyebrow, title, lead, h = 'h2') => `<div class="sec-head"><div class="eyebrow">${esc(eyebrow)}</div><${h}>${esc(title)}</${h}>${lead ? `<p class="lead">${esc(lead)}</p>` : ''}</div>`;
-  const BANNER_KEYS = { news: 'News', projects: 'Projects', sports: 'ACBU Sports', resources: 'ACBU Online Resources', leaderboard: 'CDP Leaderboard', compere: 'Request Comperes', member: 'Member Login' };
+  const BANNER_KEYS = { news: 'News', projects: 'Projects', sports: 'ACBU Sports', resources: 'ACBU Online Resources', leaderboard: 'CDP Leaderboard', compere: 'Request Comperes', member: 'Member Login', isac: 'ISAC', archives: 'Archives' };
   const pageTop = (eyebrow, title, lead, key, bt0) => key
     ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt ? `<h1 class="banner-title">${esc(bt.title)}</h1>${bt.sub ? `<p class="banner-sub">${esc(bt.sub)}</p>` : ''}` : ''}</div></section>${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') })
     : `<div class="wrap">${secHead(eyebrow, title, lead, 'h1')}</div>`;
@@ -586,9 +693,101 @@
         ${safeImg(p.image) ? `<img class="post-img" loading="lazy" src="${esc(p.image)}" alt="">` : `<div class="post-ph">${esc(initials(p.title))}</div>`}
         <div class="post-body"><div class="post-meta"><span class="badge ${esc(String(p.status).toLowerCase())}">${esc(p.status)}</span></div>
           <h3>${esc(p.title)}</h3><p>${esc(p.description)}</p>
-          ${p.link ? `<a class="post-link" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Learn more &rarr;</a>` : ''}</div>
+          ${p.link ? (INTERNAL_LINK.test(p.link.trim()) ? `<a class="post-link" href="${BASE}${esc(p.link.trim().replace(/^\/+|\/+$/g, '').toLowerCase())}${Q}">View ${esc(p.title)} &rarr;</a>` : `<a class="post-link" href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener">Learn more &rarr;</a>`) : ''}</div>
       </article>`).join('');
     return pageTop('Projects', 'What we are working on', 'Our ongoing, upcoming and completed projects.', 'projects') + `<div class="wrap page" style="padding-top:0">${cards ? `<div class="grid">${cards}</div>` : '<div class="empty">No projects yet.</div>'}</div>`;
+  }
+
+  /* ---------- Lightbox and admin preview ---------- */
+  function openLightbox(inner) {
+    closeLightbox();
+    const d = document.createElement('div');
+    d.id = 'lightbox'; d.className = 'lightbox';
+    d.innerHTML = `<button class="lx-close" data-action="lxClose" aria-label="Close">&times;</button><div class="lx-body">${inner}</div>`;
+    document.body.appendChild(d);
+  }
+  function closeLightbox() { const d = document.getElementById('lightbox'); if (d) d.remove(); }
+  async function openPreview() {
+    await flushDraft();
+    const old = document.getElementById('previewModal'); if (old) old.remove();
+    const start = { news: 'news', projects: 'projects', sports: 'sports', isac: 'isac', archives: 'archives', leaderboard: 'leaderboard', resources: 'resources' }[state.adminTab] || 'about';
+    const m = document.createElement('div');
+    m.id = 'previewModal'; m.className = 'pv';
+    m.innerHTML = `<div class="pv-bar"><strong>Preview</strong><span class="pv-note">This is your saved draft. Visitors cannot see it until you publish.</span>
+      <span class="pv-tools"><button class="btn small ghost" data-action="pvSize" data-w="full">Computer</button><button class="btn small ghost" data-action="pvSize" data-w="phone">Phone</button>
+      <button class="btn small maroon" data-action="publish">Publish changes</button><button class="btn small dark" data-action="pvClose">Close</button></span></div>
+      <div class="pv-stage"><iframe title="Site preview" src="${BASE}${start}?preview=1"></iframe></div>`;
+    document.body.appendChild(m);
+    document.body.classList.add('pv-open');
+  }
+
+  /* ---------- ISAC page (opened from the ISAC card in Projects) ---------- */
+  function viewIsac() {
+    const I = db.isac;
+    if (FB_ON && !state.isacReady && !state.isacBusy) { state.isacBusy = true; ensureIsac().finally(() => { state.isacBusy = false; rerender(); }); }
+    const paras = String(I.about || '').split(/\n\s*\n/).filter(x => x.trim());
+    const siteBtn = I.siteUrl ? `<p><a class="btn maroon" href="${esc(safeUrl(I.siteUrl))}" target="_blank" rel="noopener">Visit the ${esc(I.title)} website &rarr;</a></p>` : '';
+    const about = paras.length ? `<section class="isac-sec"><h2 class="isac-h">About ${esc(I.title)}</h2>${paras.map(p => `<p class="isac-p">${esc(p.trim())}</p>`).join('')}${siteBtn}</section>` : '';
+    const hist = [...I.history].sort((a, b) => (parseInt(a.year) || 0) - (parseInt(b.year) || 0));
+    const history = hist.length ? `<section class="isac-sec"><h2 class="isac-h">History</h2><ol class="timeline">${hist.map(h => `<li><span class="tl-year">${esc(h.year)}</span><div><h3>${esc(h.title)}</h3><p>${esc(h.text)}</p></div></li>`).join('')}</ol></section>` : '';
+    const years = [...new Set(I.winners.map(w => String(w.year || '')))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    const winners = years.length ? `<section class="isac-sec"><h2 class="isac-h">Past winners and results</h2>${years.map(y => `<div class="win-year"><h3>${esc(y || 'Other')}</h3><div class="table-wrap"><table>
+      <thead><tr><th>Category</th><th>Winner</th><th>School</th><th>Result</th></tr></thead>
+      <tbody>${I.winners.filter(w => String(w.year || '') === y).map(w => `<tr><td>${esc(w.category)}</td><td><div class="win-who">${safeImg(w.photo) ? `<img class="win-photo" loading="lazy" src="${esc(w.photo)}" alt="">` : ''}<strong>${esc(w.winner)}</strong></div></td><td>${esc(w.school)}</td><td>${w.result ? `<span class="badge completed">${esc(w.result)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('')}</section>` : '';
+    const gal = I.gallery.map((g, i) => safeImg(g.image) ? `<button class="g-item" data-action="isacPhoto" data-i="${i}"><img loading="lazy" src="${esc(g.image)}" alt="${esc(g.caption)}">${g.caption ? `<span class="g-cap">${esc(g.caption)}</span>` : ''}</button>` : '').join('');
+    const gallery = gal ? `<section class="isac-sec"><h2 class="isac-h">Gallery</h2><div class="g-grid">${gal}</div></section>` : '';
+    const body = about + history + winners + gallery;
+    return pageTop('ISAC', I.title, I.tagline, 'isac', { title: I.title || 'ISAC', sub: I.tagline }) + `<div class="wrap page isac" style="padding-top:0">
+      <p class="back"><a href="${BASE}projects${Q}">&larr; Back to Projects</a></p>${body || '<div class="empty">ISAC details are coming soon.</div>'}${body ? '' : siteBtn}</div>`;
+  }
+
+  /* ---------- Archives ---------- */
+  const ytId = u => { const m = String(u || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/); return m ? m[1] : ''; };
+  const driveId = u => { const m = String(u || '').match(/drive\.google\.com\/file\/d\/([\w-]+)/); return m ? m[1] : ''; };
+  const archThumb = it => safeImg(it.image) ? it.image : (ytId(it.url) ? `https://i.ytimg.com/vi/${ytId(it.url)}/hqdefault.jpg` : '');
+  function archFiltered() {
+    const q = state.archQ.trim().toLowerCase();
+    return db.archives.filter(x => (state.archType === 'All' || x.type === state.archType) && (!state.archYear || String(x.year) === state.archYear) && (!q || [x.title, x.description, x.year].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || (b.created || 0) - (a.created || 0));
+  }
+  function ensureArchImages(shown) {
+    const need = shown.filter(x => IMG_REF.test(x.image || ''));
+    if (!FB_ON || !need.length || state.archImgBusy) return;
+    state.archImgBusy = true;
+    resolveRefs(need).finally(() => { state.archImgBusy = false; const l = $('#archList'); if (l) l.innerHTML = archCards(); });
+  }
+  function archCards() {
+    const list = archFiltered(), shown = list.slice(0, state.archShown);
+    if (!list.length) return '<div class="empty">Nothing here yet.</div>';
+    ensureArchImages(shown);
+    const cards = shown.map(it => { const th = archThumb(it); return `<article class="arch-card">
+      <button class="arch-thumb" data-action="archOpen" data-id="${esc(it.id)}" aria-label="Open ${esc(it.title)}">${th ? `<img loading="lazy" src="${esc(th)}" alt="">` : `<span class="arch-ph">${esc((it.type || 'Item')[0])}</span>`}${it.type === 'Video' ? '<span class="arch-play">&#9654;</span>' : ''}</button>
+      <div class="arch-body"><div class="arch-meta"><span class="badge">${esc(it.type)}</span><span>${esc(it.year)}</span></div><h3>${esc(it.title)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}</div></article>`; }).join('');
+    return `<div class="arch-grid">${cards}</div>${list.length > shown.length ? '<p class="arch-more"><button class="btn maroon" data-action="archMore">Show more</button></p>' : ''}`;
+  }
+  function archOpen(id) {
+    const it = db.archives.find(x => x.id === id); if (!it) return;
+    const y = ytId(it.url), dr = driveId(it.url);
+    if (it.type === 'Video' && (y || dr)) {
+      const src = y ? `https://www.youtube-nocookie.com/embed/${y}?autoplay=1&rel=0` : `https://drive.google.com/file/d/${dr}/preview`;
+      return openLightbox(`<div class="lx-video"><iframe src="${src}" title="${esc(it.title)}" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe></div><p>${esc(it.title)}</p>`);
+    }
+    if (it.type === 'Photo' && safeImg(it.image)) return openLightbox(`<img src="${esc(it.image)}" alt="">${it.title ? `<p>${esc(it.title)}</p>` : ''}`);
+    if (it.url) { window.open(safeUrl(it.url), '_blank', 'noopener'); return; }
+    openLightbox(`<div class="lx-note"><h3>${esc(it.title)}</h3><p>${esc(it.description || '')}</p></div>`);
+  }
+  function viewArchives() {
+    const top = pageTop('Archives', 'Archives', 'Videos, photos and memories from our past years.', 'archives');
+    if (FB_ON && !archLoaded) {
+      if (!state.archLoading) { state.archLoading = true; loadArchives(false).catch(err => console.error(err)).finally(() => { state.archLoading = false; rerender(); }); }
+      return top + '<div class="wrap page" style="padding-top:0"><div class="empty">Loading the archive…</div></div>';
+    }
+    const types = ['All', ...ARCH_TYPES.filter(t => db.archives.some(x => x.type === t))];
+    const years = [...new Set(db.archives.map(x => String(x.year || '')).filter(Boolean))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return top + `<div class="wrap page" style="padding-top:0">
+      ${db.archives.length ? `<div class="arch-tools"><div class="pills">${types.map(t => `<button class="pill ${state.archType === t ? 'active' : ''}" data-action="archType" data-t="${t}">${t === 'All' ? 'All' : t + 's'}</button>`).join('')}</div>
+        <div class="arch-find"><input id="archSearch" type="search" placeholder="Search the archive…" value="${esc(state.archQ)}"><select id="archYear"><option value="">All years</option>${years.map(y => `<option ${y === state.archYear ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></div></div>` : ''}
+      <div id="archList">${db.archives.length ? archCards() : '<div class="empty">The archive is empty for now. Old videos and memories will be added here.</div>'}</div></div>`;
   }
 
   function viewMember() {
@@ -706,10 +905,20 @@
     resources: [{ path: 'resources', title: 'ACBU online resources', noun: 'Resource', blank: () => ({ id: uid(), title: '', category: 'General', description: '', link: '' }), label: 'title',
       fields: [{ k: 'title', l: 'Title' }, { k: 'category', l: 'Category' }, { k: 'description', l: 'Description', t: 'textarea' }, { k: 'link', l: 'Link', t: 'url' }] }]
   };
+  sections.isac = [
+    { path: 'isac.history', title: 'History timeline', noun: 'Milestone', blank: () => ({ id: uid(), year: '', title: '', text: '' }), label: 'title',
+      fields: [{ k: 'year', l: 'Year' }, { k: 'title', l: 'Title' }, { k: 'text', l: 'What happened', t: 'textarea' }] },
+    { path: 'isac.winners', title: 'Past winners and results', noun: 'Result', front: true, blank: () => ({ id: uid(), year: String(new Date().getFullYear()), category: '', winner: '', school: '', result: 'Champion', photo: '' }), label: 'winner',
+      fields: [{ k: 'year', l: 'Year' }, { k: 'category', l: 'Category / event' }, { k: 'winner', l: 'Winner' }, { k: 'school', l: 'School' }, { k: 'result', l: 'Result (Champion, Runner-up…)' }, { k: 'photo', l: 'Photo (portrait 4:5, 800 × 1000 px)', t: 'image' }] },
+    { path: 'isac.gallery', title: 'Gallery', noun: 'Photo', front: true, blank: () => ({ id: uid(), image: '', caption: '' }), label: 'caption',
+      fields: [{ k: 'image', l: 'Photo (any shape, 1600 px wide is plenty)', t: 'image' }, { k: 'caption', l: 'Caption (optional)' }] }
+  ];
+  sections.archives = [{ path: 'archives', title: 'Archive items', noun: 'Item', front: true, blank: () => ({ id: uid(), title: '', type: 'Video', year: String(new Date().getFullYear()), description: '', url: '', image: '', created: Date.now() }), label: 'title',
+    fields: [{ k: 'title', l: 'Title' }, { k: 'type', l: 'Type', t: 'select', o: ARCH_TYPES }, { k: 'year', l: 'Year' }, { k: 'url', l: 'Link (YouTube, Google Drive, Facebook, document…)', t: 'url' }, { k: 'image', l: 'Thumbnail or photo (4:3, 900 × 675 px)', t: 'image' }, { k: 'description', l: 'Description', t: 'textarea' }] }];
   const lbSections = bi => LB_MEDIA.flatMap(([m, ml]) => LB_DIVS.map(([d, dl]) => ({ path: `leaderboards.${bi}.lists.${m}_${d}`, title: `${ml} · ${dl}`, noun: 'Entry', blank: () => ({ id: uid(), name: '', points: 0, events: 0 }), label: 'name',
     fields: [{ k: 'name', l: 'Name' }, { k: 'points', l: 'Points', t: 'number' }, { k: 'events', l: 'Events', t: 'number' }] })));
   sections.lb = [0, 1, 2, 3, 4].flatMap(lbSections);   // lets the Add button find these lists
-  const ADMIN_TABS = [['hero', 'Home banner'], ['banners', 'Tab banners'], ['about', 'About'], ['news', 'News'], ['projects', 'Projects'], ['sports', 'ACBU Sports'], ['resources', 'Resources'], ['leaderboard', 'Leaderboards'], ['theme', 'Font colours'], ['requests', 'Compere Requests'], ['members', 'Members'], ['settings', 'Settings']];
+  const ADMIN_TABS = [['hero', 'Home banner'], ['banners', 'Tab banners'], ['about', 'About'], ['news', 'News'], ['projects', 'Projects'], ['isac', 'ISAC'], ['sports', 'ACBU Sports'], ['archives', 'Archives'], ['resources', 'Resources'], ['leaderboard', 'Leaderboards'], ['theme', 'Colours'], ['requests', 'Compere Requests'], ['members', 'Members'], ['settings', 'Settings']];
 
   function fieldHtml(path, i, f, val) {
     const a = `data-path="${path}" ${i !== undefined ? `data-i="${i}" data-k="${f.k}"` : ''}`;
@@ -760,13 +969,26 @@
         ${fieldHtml('about.mission', undefined, { l: 'Mission of ACBU', t: 'textarea', rows: 4 }, db.about.mission)}
         ${[1, 2, 3, 4].map(n => fieldHtml('about.photo' + n, undefined, { l: 'About photo ' + n + ' (square 1:1, 1000 × 1000 px)', t: 'image' }, db.about['photo' + n])).join('')}
         ${fieldHtml('about.historyText', undefined, { l: 'History (plain text, use blank lines for paragraphs)', t: 'textarea', rows: 10 }, db.about.historyText)}</div></div>` + sections.about.map(listEditor).join('');
+    } else if (t === 'isac') {
+      body = `<div class="a-section card"><h2>ISAC page</h2><p class="muted">Visitors open this page from the ISAC card in the Projects tab (that card's link is <b>/isac</b>).</p><div class="row">
+        ${fieldHtml('isac.title', undefined, { l: 'Page title' }, db.isac.title)}
+        ${fieldHtml('isac.tagline', undefined, { l: 'Short line under the title' }, db.isac.tagline)}
+        ${fieldHtml('isac.siteUrl', undefined, { l: 'Official ISAC website link (empty hides the button)', t: 'url' }, db.isac.siteUrl)}
+        ${fieldHtml('isac.about', undefined, { l: 'About ISAC (leave a blank line between paragraphs)', t: 'textarea', rows: 8 }, db.isac.about)}</div></div>` + sections.isac.map(listEditor).join('');
+    } else if (t === 'archives') {
+      body = `<div class="a-section card"><h2>Archives</h2><p class="muted">Old videos, photos, documents and recordings. This has its own storage, separate from the rest of the site, and saves straight away (no Publish needed). New items appear at the top. For videos paste a YouTube or Google Drive link, and add a thumbnail if you like.</p>${state.archError ? '<p class="form-msg bad">The archive could not be loaded. Check the Firestore rules and refresh.</p>' : ''}</div>` + sections.archives.map(listEditor).join('');
     } else if (t === 'theme') {
       const th = db.theme;
       const crow = (k, l, def, hint) => `<div class="colorrow"><div class="ctext"><strong>${l}</strong><span class="muted">${hint}</span></div>
         <input type="color" data-path="theme.${k}" value="${/^#[0-9a-f]{6}$/i.test(th[k]) ? th[k] : def}" aria-label="${l}">
         <button class="btn small ghost" data-action="themeReset" data-k="${k}">${th[k] ? 'Use original' : 'Original colour'}</button></div>`;
-      body = `<div class="a-section card"><h2>Font colours <button class="btn small ghost" data-action="themeResetAll">Reset all</button></h2>
-        <p class="muted">Pick a colour and it applies to the whole site straight away. "Use original" brings back the default.</p>
+      body = `<div class="a-section card"><h2>Panel colours <button class="btn small ghost" data-action="themeResetAll">Reset all colours</button></h2>
+        <p class="muted">These change the coloured parts of the whole site. The shades that go with them are worked out automatically.</p>
+        ${crow('panel', 'Main panel colour (maroon)', '#6a0d2b', 'Top bar, boxes, banners, buttons, leaderboard and score cards')}
+        ${crow('accent', 'Accent colour (gold)', '#d6a64f', 'Highlighted buttons and small labels')}
+        ${crow('pagebg', 'Page background', '#f6f3ee', 'The cream colour behind the pages')}</div>
+      <div class="a-section card"><h2>Font colours</h2>
+        <p class="muted">Pick a colour and it shows on the page straight away. "Use original" brings back the default.</p>
         ${crow('heading', 'Headings', '#181818', 'Titles on the white and cream pages')}
         ${crow('text', 'Body text', '#181818', 'Paragraphs and normal text')}
         ${crow('banner', 'Banner and home title text', '#ffffff', 'Big titles on the home banner and on the tab banners')}
@@ -829,12 +1051,14 @@
       <div class="a-section card"><h2>Coming soon page: ${soonOn() ? 'ON' : 'OFF'} <button class="btn small maroon" data-action="soonToggle">${soonOn() ? 'Switch off and show the site' : 'Switch on and hide the site'}</button></h2>
         <p class="muted">${soonOn() ? 'Visitors see only the coming soon page. You can still edit the site while logged in here.' : 'Visitors can see the full website.'}</p>
         <div class="row">${fieldHtml('site.soonText', undefined, { l: 'Message on the coming soon page' }, db.site.soonText || '')}</div></div>
+      ${FB_ON ? `<div class="pubbar" id="pubBar">${pubBarInner()}</div>` : ''}
       <div class="admin-tabs">${ADMIN_TABS.map(([k, l]) => `<button class="pill ${t === k ? 'active' : ''}" data-action="adminTab" data-tab="${k}">${l}${(k === 'members' && pendingM) ? ` (${pendingM})` : ''}${(k === 'requests' && pendingR) ? ` (${pendingR})` : ''}</button>`).join('')}
         <button class="pill" data-action="adminlogout" style="margin-left:auto">Lock &amp; log out</button></div>${body}</div>`;
   }
 
   /* ---------- Events ---------- */
   document.addEventListener('click', async e => {
+    if (e.target.id === 'lightbox') { closeLightbox(); return; }
     const b = e.target.closest('[data-action]');
     if (!b) return;
     const a = b.dataset.action, path = b.dataset.path, i = +b.dataset.i, id = b.dataset.id;
@@ -845,7 +1069,16 @@
       case 'adminTab': state.adminTab = b.dataset.tab; rerender(); break;
       case 'soonToggle': db.site.comingSoon = !soonOn(); save(); rerender(); break;
       case 'themeReset': db.theme[b.dataset.k] = ''; save(); rerender(); break;
-      case 'themeResetAll': db.theme = { heading: '', text: '', banner: '', menu: '' }; save(); rerender(); break;
+      case 'themeResetAll': db.theme = themeBlank(); save(); rerender(); break;
+      case 'publish': await publishNow(); break;
+      case 'preview': await openPreview(); break;
+      case 'pvClose': { const m = document.getElementById('previewModal'); if (m) m.remove(); document.body.classList.remove('pv-open'); break; }
+      case 'pvSize': { const st = document.querySelector('#previewModal .pv-stage'); if (st) st.classList.toggle('phone', b.dataset.w === 'phone'); break; }
+      case 'lxClose': closeLightbox(); break;
+      case 'isacPhoto': { const g = db.isac.gallery[i]; if (g && safeImg(g.image)) openLightbox(`<img src="${esc(g.image)}" alt="">${g.caption ? `<p>${esc(g.caption)}</p>` : ''}`); break; }
+      case 'archType': state.archType = b.dataset.t; state.archShown = 24; rerender(); break;
+      case 'archMore': state.archShown += 24; rerender(); break;
+      case 'archOpen': archOpen(id); break;
       case 'adminLb': state.adminLb = +b.dataset.i; rerender(); break;
       case 'heroGo': clearInterval(heroTimer); setHero(i); break;
       case 'logout': sessionStorage.removeItem(SESSION_KEY); toast('Logged out'); if (currentRoute() === 'member') { e.preventDefault(); } else { e.preventDefault(); go('member'); } rerender(); break;
@@ -891,6 +1124,7 @@
 
   app.addEventListener('input', e => {
     const t = e.target;
+    if (t.id === 'archSearch') { state.archQ = t.value; state.archShown = 24; const l = $('#archList'); if (l) l.innerHTML = archCards(); return; }
     if (!t.dataset.path || t.type === 'file') return;
     let v = t.value;
     if (t.type === 'number') v = Number(v) || 0;
@@ -906,11 +1140,12 @@
       if (r) { r.status = t.value; if (FB_ON) await remote('update', 'requests', r.id, { status: r.status }); else save(); }
       return;
     }
+    if (t.id === 'archYear') { state.archYear = t.value; state.archShown = 24; rerender(); return; }
     if (t.dataset.path && t.tagName === 'SELECT' && t.dataset.i !== undefined) { rerender(); return; }
     if (t.dataset.upload !== undefined && t.files && t.files[0]) {
       try {
         const k = t.dataset.k || ''; const isLogo = /logo/i.test(k);
-        const url = await fileToDataUrl(t.files[0], isLogo ? 240 : k === 'photo' ? 500 : 1600, isLogo);
+        const url = await fileToDataUrl(t.files[0], isLogo ? 240 : k === 'photo' ? 500 : /^archives/.test(t.dataset.path || '') ? 900 : 1600, isLogo);
         if (t.dataset.i !== undefined) get(t.dataset.path)[+t.dataset.i][t.dataset.k] = url; else setPath(t.dataset.path, url);
         if (save()) { rerender(); toast('Image added'); }
       } catch { toast('Could not read that image'); }
@@ -979,6 +1214,12 @@
             else { db.crypto = Object.assign({ defaultPw: false }, db.crypto || {}, ps.data()); pubKeyCache = null; }
             if (!(await unlockAdmin(d.password))) return msg('authMsg', 'Incorrect password.', false);
             await loadAdminData();
+            try {
+              const ds = await fb.f.getDoc(fdoc('private', 'draft'));
+              if (ds.exists() && (ds.data().updated || 0) > lastStamp) { await applyContent(ds.data().json); setPubState('draft'); toast('Your unpublished changes were loaded.'); }
+              else setPubState('live');
+              lastJson = await buildPublicJson();
+            } catch (err) { console.error(err); }
           } else if (!(await unlockAdmin(d.password))) return msg('authMsg', 'Incorrect password.', false);
           toast('Admin unlocked'); await rerender(); break;
         case 'adminpass': {
@@ -1000,6 +1241,7 @@
 
   /* ---------- Hidden admin access ---------- */
   // 1) open acbuonline.lk/admin   2) press Ctrl+Shift+A   3) click the footer year 5 times
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
   document.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); go('admin'); } });
   let clicks = 0, clickTimer;
   $('#footYear').addEventListener('click', () => {
@@ -1011,7 +1253,7 @@
     const open = $('#navWrap').classList.toggle('open');
     $('#navToggle').setAttribute('aria-expanded', open);
   });
-  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (routes[h]) history.replaceState(null, '', BASE + h); render(); });
+  window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (routes[h]) history.replaceState(null, '', BASE + h + Q); render(); });
   window.addEventListener('popstate', render);
   document.addEventListener('click', e => {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -1024,13 +1266,14 @@
     const name = u.pathname.slice(BASE.length).replace(/\/+$/, '');
     if (!routes[name]) return;
     e.preventDefault();
-    if (u.pathname !== location.pathname) history.pushState(null, '', u.pathname);
+    if (u.pathname !== location.pathname) history.pushState(null, '', u.pathname + Q);
     render();
   });
   window.addEventListener('resize', fitHeader);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitHeader);
 
-  if (routes[location.hash.slice(1)]) history.replaceState(null, '', BASE + location.hash.slice(1));
+  if (routes[location.hash.slice(1)]) history.replaceState(null, '', BASE + location.hash.slice(1) + Q);
   fixLinks();
+  if (PREVIEW) document.body.classList.add('is-preview');
   init().then(render);
 })();

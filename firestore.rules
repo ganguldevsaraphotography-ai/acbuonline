@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1) Put the admin's email address here (the same one you put in firebase-config.js)
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'acbuonlinewebadmin@gmail.com';
+    }
+
+    // Public site content and photos: everyone can read, only the admin can change
+    match /site/{doc}   { allow read: if true; allow write: if isAdmin(); }
+    match /images/{id}  { allow read: if true; allow write: if isAdmin(); }
+
+    // Locked admin key: admin only
+    match /private/{doc} { allow read, write: if isAdmin(); }
+
+    // Archives: everyone can read, only the admin can add, edit or delete
+    match /archives/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    // Member accounts: visitors can sign up and log in (one account at a time), only the admin can list or approve
+    match /members/{id} {
+      allow get: if true;
+      allow list, update, delete: if isAdmin();
+      allow create: if request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['id','emailId','status','joined','salt','verifier','salt2','self','profile']);
+    }
+
+    // Compere requests: visitors can only send, only the admin can read
+    match /requests/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if request.resource.data.status == 'Pending'
+        && request.resource.data.keys().hasOnly(['status','created','enc'])
+        && request.resource.data.enc.ct.size() < 30000;
+    }
+  }
+}
