@@ -664,40 +664,8 @@
   // Banner words are set in two lines like the ACBU banner artwork: a small first line and a big second line.
   // One-word titles get "ACBU" on the small line (ACBU / NEWS); longer titles split after the first word (REQUEST / COMPERES).
   const bannerWords = t => { const w = String(t || '').trim().split(/\s+/).filter(Boolean); return w.length > 1 ? [w[0], w.slice(1).join(' ')] : ['ACBU', w[0] || '']; };
-  // The words are drawn as SVG text on the same 1920 x 500 grid as the banner artwork, so they scale with the banner
-  // and can never spill out of it. Sizes come from the real font once it has loaded.
-  const BT_FONT = '"Charine Demo", "Montserrat", serif';
-  let CAP_R = 0.7, capCtxCache;          // CAP_R = height of a capital letter / font size
-  const capCtx = () => { if (capCtxCache !== undefined) return capCtxCache; try { const el = document.createElement('canvas'); capCtxCache = (el.getContext && el.getContext('2d')) || null; } catch { capCtxCache = null; } return capCtxCache; };
-  function measureCap() { const c = capCtx(); if (!c) return; c.font = `100px ${BT_FONT}`; const r = (c.measureText('H').actualBoundingBoxAscent || 0) / 100; if (r > 0.4 && r < 1.2) CAP_R = r; }
-  const textW = (txt, fs) => { const c = capCtx(); if (!c) return txt.length * 0.62 * fs; c.font = `${fs}px ${BT_FONT}`; return c.measureText(txt).width; };
-  // Ink of one line: how far its letters really reach above and below the baseline in the font now in use.
-  const inkOf = (txt, fs) => { const c = capCtx(); if (c) { c.font = `${fs}px ${BT_FONT}`; const m = c.measureText(txt); if (m.actualBoundingBoxAscent) return [m.actualBoundingBoxAscent, Math.max(0, m.actualBoundingBoxDescent || 0)]; } return [fs * CAP_R, 0]; };
-  const BT_TOP = 42, BT_GAP = 32, BT_BOTTOM = 470;
-  const bannerLayout = (a, b) => {
-    const fit = (txt, cap) => { const fs = cap / CAP_R, w = textW(txt, fs); return w > 1600 ? fs * 1600 / w : fs; };
-    let fsS = fit(a, 128), fsB = fit(b, 257);
-    const inkS = inkOf(a, fsS), inkB = inkOf(b, fsB);
-    // If the two lines plus the gap are too tall for the banner, shrink both. The gap stays.
-    const k = Math.min(1, (BT_BOTTOM - BT_TOP - BT_GAP) / (inkS[0] + inkS[1] + inkB[0]));
-    const yS = BT_TOP + inkS[0] * k, yB = yS + inkS[1] * k + BT_GAP + inkB[0] * k;
-    return { fsS: (fsS * k).toFixed(1), fsB: (fsB * k).toFixed(1), yS: yS.toFixed(1), yB: yB.toFixed(1) };
-  };
-  const bannerTitleHtml = t => {
-    const [a, b] = bannerWords(t).map(x => x.toUpperCase());
-    const l = bannerLayout(a, b);
-    return `<svg class="bt-svg" viewBox="0 0 1920 500" preserveAspectRatio="xMinYMid meet" role="img" aria-label="${esc(a + ' ' + b)}"><text class="bt-small" x="78" y="${l.yS}" font-size="${l.fsS}">${esc(a)}</text><text class="bt-big" x="78" y="${l.yB}" font-size="${l.fsB}">${esc(b)}</text></svg>`;
-  };
-  // Measure again once a font arrives: the first drawing may have used the stand-in font's sizes.
-  function relayoutBanners() {
-    measureCap();
-    document.querySelectorAll('.bt-svg').forEach(svg => {
-      const small = svg.querySelector('.bt-small'), big = svg.querySelector('.bt-big');
-      const l = bannerLayout(small.textContent, big.textContent);
-      small.setAttribute('y', l.yS); small.setAttribute('font-size', l.fsS);
-      big.setAttribute('y', l.yB); big.setAttribute('font-size', l.fsB);
-    });
-  }
+  // Both lines use the same type size as the About title (see styles.css).
+  const bannerTitleHtml = t => bannerWords(t).map(x => `<span>${esc(x.toUpperCase())}</span>`).join(' ');
   const pageTop = (eyebrow, title, lead, key, bt0) => key
     ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'} ${db.bannerHide && db.bannerHide[key] === 'Hide text' ? 'no-text' : ''} ${safeImg(db.banners && db.banners[key]) ? 'has-img' : ''}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt && !(db.bannerHide && db.bannerHide[key] === 'Hide text') ? `<h1 class="banner-title">${bannerTitleHtml(bt.title)}</h1>` : ''}</div></section>${bt && bt.sub ? `<div class="wrap banner-lead"><p>${esc(bt.sub)}</p></div>` : ''}${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || (TEXT_DEFAULTS[key + '_title'] !== undefined ? { title: tx(key + '_title'), sub: (key === 'member' && !lead) ? title : tx(key + '_sub') } : { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') }))
     : `<div class="wrap">${secHead(eyebrow, title, lead, 'h1')}</div>`;
@@ -1380,9 +1348,5 @@
   if (routes[location.hash.slice(1)]) history.replaceState(null, '', BASE + location.hash.slice(1) + Q);
   fixLinks();
   if (PREVIEW) document.body.classList.add('is-preview');
-  if (document.fonts && document.fonts.load) {
-    document.fonts.load('100px "Charine Demo"').then(relayoutBanners).catch(() => {});
-    if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', relayoutBanners);
-  }
-  init().then(render).then(() => { if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayoutBanners); });
+  init().then(render);
 })();
