@@ -647,10 +647,19 @@
   // Banner words are set in two lines like the ACBU banner artwork: a small first line and a big second line.
   // One-word titles get "ACBU" on the small line (ACBU / NEWS); longer titles split after the first word (REQUEST / COMPERES).
   const bannerWords = t => { const w = String(t || '').trim().split(/\s+/).filter(Boolean); return w.length > 1 ? [w[0], w.slice(1).join(' ')] : ['ACBU', w[0] || '']; };
+  // The words are drawn as SVG text on the same 1920 x 500 grid as the banner artwork, so they scale with the banner
+  // and can never spill out of it. Sizes come from the real font once it has loaded.
+  const BT_FONT = '"Charine Demo", "Montserrat", serif';
+  let CAP_R = 0.7, capCtxCache;          // CAP_R = height of a capital letter / font size
+  const capCtx = () => { if (capCtxCache !== undefined) return capCtxCache; try { const el = document.createElement('canvas'); capCtxCache = (el.getContext && el.getContext('2d')) || null; } catch { capCtxCache = null; } return capCtxCache; };
+  function measureCap() { const c = capCtx(); if (!c) return; c.font = `100px ${BT_FONT}`; const r = (c.measureText('H').actualBoundingBoxAscent || 0) / 100; if (r > 0.4 && r < 1.2) CAP_R = r; }
+  const textW = (txt, fs) => { const c = capCtx(); if (!c) return txt.length * 0.62 * fs; c.font = `${fs}px ${BT_FONT}`; return c.measureText(txt).width; };
   const bannerTitleHtml = t => {
-    const [a, b] = bannerWords(t);
-    const big = Math.min(17.1, 147 / Math.max(8, b.length)).toFixed(1), small = Math.min(9.7, 140 / Math.max(8, a.length)).toFixed(1);
-    return `<span class="bt-small" style="--bt-small:${small}vw">${esc(a)}</span><span class="bt-big" style="--bt-big:${big}vw">${esc(b)}</span>`;
+    const [a, b] = bannerWords(t).map(x => x.toUpperCase());
+    const fit = (txt, cap) => { const fs = cap / CAP_R, w = textW(txt, fs); return w > 1600 ? fs * 1600 / w : fs; };
+    const fsS = fit(a, 128), fsB = fit(b, 257);
+    const yS = 42 + fsS * CAP_R, yB = yS + 32 + fsB * CAP_R;
+    return `<svg class="bt-svg" viewBox="0 0 1920 500" preserveAspectRatio="xMinYMid meet" role="img" aria-label="${esc(a + ' ' + b)}"><text class="bt-small" x="78" y="${yS.toFixed(1)}" font-size="${fsS.toFixed(1)}">${esc(a)}</text><text class="bt-big" x="78" y="${yB.toFixed(1)}" font-size="${fsB.toFixed(1)}">${esc(b)}</text></svg>`;
   };
   const pageTop = (eyebrow, title, lead, key, bt0) => key
     ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'} ${db.bannerHide && db.bannerHide[key] === 'Hide text' ? 'no-text' : ''} ${safeImg(db.banners && db.banners[key]) ? 'has-img' : ''}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt && !(db.bannerHide && db.bannerHide[key] === 'Hide text') ? `<h1 class="banner-title">${bannerTitleHtml(bt.title)}</h1>` : ''}</div></section>${bt && bt.sub ? `<div class="wrap banner-lead"><p>${esc(bt.sub)}</p></div>` : ''}${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || (TEXT_DEFAULTS[key + '_title'] !== undefined ? { title: tx(key + '_title'), sub: (key === 'member' && !lead) ? title : tx(key + '_sub') } : { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') }))
@@ -977,7 +986,8 @@
       const isData = /^data:/.test(val || '');
       return `<div class="fld wide"><span>${f.l}</span><div class="imgfld">${safeImg(val) ? `<img src="${esc(val)}" alt="">` : ''}
         <input type="url" placeholder="Paste image URL, or upload →" ${a} value="${isData ? '' : esc(val)}">
-        <input type="file" accept="image/*" data-upload ${a}></div></div>`;
+        <input type="file" accept="image/*" data-upload ${a}>
+        ${val ? `<button type="button" class="btn small ghost" data-action="imgClear" ${a}>Remove image</button>` : ''}</div></div>`;
     }
     const type = f.t === 'number' ? 'number' : f.t === 'date' ? 'date' : f.t === 'url' ? 'url' : 'text';
     return `<label class="fld ${wide}"><span>${f.l}</span><input type="${type}" ${a} value="${esc(val)}"></label>`;
@@ -1124,6 +1134,7 @@
       case 'themeReset': db.theme[b.dataset.k] = ''; save(); rerender(); break;
       case 'themeResetAll': db.theme = themeBlank(); save(); rerender(); break;
       case 'textsReset': if (confirm('Bring back the original wording on every tab?')) { db.texts = {}; save(); updateBrand(); rerender(); } break;
+      case 'imgClear': { if (b.dataset.i !== undefined) get(b.dataset.path)[+b.dataset.i][b.dataset.k] = ''; else setPath(b.dataset.path, ''); save(); rerender(); toast('Image removed'); break; }
       case 'publish': await publishNow(); break;
       case 'preview': await openPreview(); break;
       case 'pvClose': { const m = document.getElementById('previewModal'); if (m) m.remove(); document.body.classList.remove('pv-open'); break; }
@@ -1329,5 +1340,6 @@
   if (routes[location.hash.slice(1)]) history.replaceState(null, '', BASE + location.hash.slice(1) + Q);
   fixLinks();
   if (PREVIEW) document.body.classList.add('is-preview');
+  if (document.fonts && document.fonts.load) document.fonts.load('100px "Charine Demo"').then(() => { const old = CAP_R; measureCap(); if (Math.abs(old - CAP_R) > 0.004) rerender(); }).catch(() => {});
   init().then(render);
 })();
