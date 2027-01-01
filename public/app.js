@@ -406,6 +406,7 @@
       archives: [],
       texts: {},
       bannerHide: {},
+      hiddenTabs: {},
       isac: { title: 'ISAC', tagline: 'Organised by the Broadcasting Unit of Ananda College', about: '', siteUrl: 'https://isac.acbuonline.lk', history: [], winners: [], gallery: [] },
       theme: themeBlank(),
       leaderboards: lbBoards(),
@@ -453,6 +454,7 @@
     db.theme = Object.assign(themeBlank(), db.theme || {});
     if (!db.texts || typeof db.texts !== 'object') db.texts = {};
     if (!db.bannerHide || typeof db.bannerHide !== 'object') db.bannerHide = {};
+    if (!db.hiddenTabs || typeof db.hiddenTabs !== 'object') db.hiddenTabs = {};
     if (db.about.execCount === undefined) db.about.execCount = 8;
     db.isac = Object.assign(defaults().isac, db.isac || {});
     ['history', 'winners', 'gallery'].forEach(k => { if (!Array.isArray(db.isac[k])) db.isac[k] = []; });
@@ -543,11 +545,23 @@
   const ICON_FB = '<svg viewBox="0 0 24 24"><path d="M14 8h3V4h-3a4 4 0 0 0-4 4v2H7v4h3v8h4v-8h3l1-4h-4V8z"/></svg>';
   const ICON_IG = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".8"/></svg>';
 
+  /* ---------- Hidden tabs (switched on/off in the admin panel). About is the home page, so it stays. ---------- */
+  const tabHidden = name => name !== 'about' && !!(db.hiddenTabs && db.hiddenTabs[name]);
+  // Visitors (and the draft preview) do not get hidden tabs. A logged-in admin can still open them.
+  const hiddenFor = name => tabHidden(name) && (PREVIEW || !isAdmin());
+  // Buttons and links inside the page that lead to a hidden tab go away with it.
+  function hideTabLinks() {
+    document.querySelectorAll('#app a[href]').forEach(a => {
+      const n = a.getAttribute('href').split('?')[0].replace(/^#/, '').replace(/\/$/, '').split('/').pop();
+      if (routes[n] && hiddenFor(n) && a.origin === location.origin) a.style.display = 'none';
+    });
+  }
+
   function buildNav(active) {
     const m = member();
-    const items = Object.entries(routes).filter(([k, r]) => r.label && (!r.auth || m));
+    const items = Object.entries(routes).filter(([k, r]) => r.label && (!r.auth || m) && !hiddenFor(k));
     $('#nav').classList.toggle('dense', items.length > 5);
-    $('#nav').innerHTML = items.map(([k, r]) => `<a href="#${k}" class="${k === active ? 'active' : ''}">${esc(tx('nav_' + k) || r.label)}</a>`).join('');
+    $('#nav').innerHTML = items.map(([k, r]) => `<a href="#${k}" class="${k === active ? 'active' : ''}">${esc(tx('nav_' + k) || r.label)}${tabHidden(k) ? ' (hidden)' : ''}</a>`).join('');
     const social = [['facebook', ICON_FB, 'Facebook'], ['instagram', ICON_IG, 'Instagram']]
       .filter(([k]) => db.site[k]).map(([k, svg, n]) => `<a class="social" href="${esc(safeUrl(db.site[k]))}" target="_blank" rel="noopener" aria-label="${n}">${svg}</a>`).join('');
     const acct = m
@@ -601,7 +615,8 @@
   }
 
   async function rerender() {
-    const name = routes[currentRoute()] ? currentRoute() : 'about';
+    let name = routes[currentRoute()] ? currentRoute() : 'about';
+    if (db.site && hiddenFor(name)) { name = 'about'; history.replaceState(null, '', BASE + name + Q); }
     clearInterval(heroTimer);
     applyTheme();
     if (name === 'admin' && isAdmin()) {
@@ -619,11 +634,13 @@
     app.innerHTML = (HAS_CRYPTO ? '' : `<div class="wrap" style="padding-top:20px"><div class="note">Encryption is unavailable here. Open the site over https:// or http://localhost so sign-up and requests can work.</div></div>`) + routes[name].render();
     startHero();
     fixLinks();
+    hideTabLinks();
     if (name === 'member' && state.memberFocus) { const el = document.getElementById(state.memberFocus); state.memberFocus = ''; if (el) setTimeout(() => window.scrollTo({ top: el.offsetTop - 100, behavior: 'smooth' }), 50); }
   }
 
   async function render() {
     const name = currentRoute();
+    if (hiddenFor(name) && !soonFor(name)) { history.replaceState(null, '', BASE + 'about' + Q); await render(); return; }
     if (routes[name] && routes[name].auth && !member() && !PREVIEW && !soonFor(name)) { toast('Please log in to view this page'); state.memberFocus = 'loginCard'; go('member'); return; }
     await rerender();
     window.scrollTo(0, 0);
@@ -1135,6 +1152,8 @@
         <p class="muted">${soonOn() ? 'Visitors see only the coming soon page. You can still edit the site while logged in here.' : 'Visitors can see the full website.'}</p>
         <div class="row">${fieldHtml('site.soonText', undefined, { l: 'Message on the coming soon page' }, db.site.soonText || '')}</div></div>
       ${FB_ON ? `<div class="pubbar" id="pubBar">${pubBarInner()}</div>` : ''}
+      <div class="a-section card"><h2>Show or hide tabs</h2><p class="muted">Hidden tabs disappear from the menu and buttons for visitors. You still see them, marked "(hidden)". About is the home page, so it is always shown.</p>
+        ${Object.entries(routes).filter(([k, r]) => r.label && k !== 'about').map(([k, r]) => `<div class="a-row-head"><strong>${esc(tx('nav_' + k) || r.label)}: ${tabHidden(k) ? 'HIDDEN' : 'shown'}</strong><button class="btn small ${tabHidden(k) ? 'maroon' : 'ghost'}" data-action="tabToggle" data-k="${k}">${tabHidden(k) ? 'Show tab' : 'Hide tab'}</button></div>`).join('')}</div>
       <div class="admin-tabs">${ADMIN_TABS.map(([k, l]) => `<button class="pill ${t === k ? 'active' : ''}" data-action="adminTab" data-tab="${k}">${l}${(k === 'members' && pendingM) ? ` (${pendingM})` : ''}${(k === 'requests' && pendingR) ? ` (${pendingR})` : ''}</button>`).join('')}
         <button class="pill" data-action="adminlogout" style="margin-left:auto">Lock &amp; log out</button></div>${body}</div>`;
   }
@@ -1150,6 +1169,7 @@
       case 'goLogin': state.memberFocus = 'loginCard'; stay(); break;
       case 'goRegister': state.memberFocus = 'signupCard'; stay(); break;
       case 'adminTab': state.adminTab = b.dataset.tab; rerender(); break;
+      case 'tabToggle': db.hiddenTabs[b.dataset.k] = !db.hiddenTabs[b.dataset.k]; save(); rerender(); break;
       case 'soonToggle': db.site.comingSoon = !soonOn(); save(); rerender(); break;
       case 'themeReset': db.theme[b.dataset.k] = ''; save(); rerender(); break;
       case 'themeResetAll': db.theme = themeBlank(); save(); rerender(); break;
