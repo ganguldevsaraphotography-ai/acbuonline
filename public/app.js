@@ -17,6 +17,36 @@
   const LB_DIVS = [['senior', 'Senior'], ['intermediate', 'Intermediate'], ['junior', 'Junior']];
   const lbLists = () => { const o = {}; LB_MEDIA.forEach(([m]) => LB_DIVS.forEach(([d]) => { o[m + '_' + d] = []; })); return o; };
   const themeBlank = () => ({ heading: '', text: '', banner: '', menu: '', panel: '', accent: '', pagebg: '' });
+  // Words on each tab. Anything an admin changes in Admin > Page texts overrides these originals.
+  const TEXT_DEFAULTS = {
+    nav_about: 'About', nav_news: 'News', nav_projects: 'Projects', nav_sports: 'ACBU Sports', nav_archives: 'Archives', nav_resources: 'ACBU Online Resources', nav_leaderboard: 'CDP Leaderboard', nav_compere: 'Request Comperes',
+    news_title: 'News', news_sub: 'Our newest posts from social media, in one place.',
+    projects_title: 'Projects', projects_sub: 'Our ongoing, upcoming and completed projects.',
+    sports_title: 'ACBU Sports', sports_sub: 'Your one stop for all Ananda sports', sports_latest: 'Latest updates',
+    archives_title: 'Archives', archives_sub: 'Videos, photos and memories from our past years.',
+    resources_title: 'ACBU Online Resources', resources_sub: 'Learning material and tools for members.',
+    leaderboard_title: 'CDP Leaderboard', leaderboard_sub: 'See how members rank.',
+    compere_title: 'Request Comperes', compere_sub: 'Tell us about your event and the language you need. We will get back to you.',
+    member_title: 'Member Login', member_sub: 'New accounts are reviewed and approved by an admin before they can log in.',
+    about_introEyebrow: 'What is ACBU', about_visionLabel: 'Our vision', about_missionLabel: 'Our mission',
+    about_histEyebrow: 'History', about_histTitle: 'How we got here', about_mastersEyebrow: 'Guidance', about_mastersTitle: 'Masters in charge',
+    about_offEyebrow: 'Leadership', about_offTitle: 'Board of officials', about_execTitle: 'Executive Committee', about_nonExecTitle: 'Non-Executive Committee',
+    footer_initiative: 'An initiative by the 54th board of officials', footer_credit: 'Website designed and developed by Gangul Devsara'
+  };
+  const tx = k => { const v = db && db.texts && db.texts[k]; return (typeof v === 'string' && v.trim()) ? v : TEXT_DEFAULTS[k]; };
+  const TEXT_GROUPS = [
+    ['Menu names (the tab names at the top)', [['nav_about', 'About'], ['nav_news', 'News'], ['nav_projects', 'Projects'], ['nav_sports', 'ACBU Sports'], ['nav_archives', 'Archives'], ['nav_resources', 'ACBU Online Resources'], ['nav_leaderboard', 'CDP Leaderboard'], ['nav_compere', 'Request Comperes']]],
+    ['News tab', [['news_title', 'Heading'], ['news_sub', 'Line under the heading']]],
+    ['Projects tab', [['projects_title', 'Heading'], ['projects_sub', 'Line under the heading']]],
+    ['ACBU Sports tab', [['sports_title', 'Heading'], ['sports_sub', 'Line under the heading'], ['sports_latest', 'Label on the maroon box']]],
+    ['Archives tab', [['archives_title', 'Heading'], ['archives_sub', 'Line under the heading']]],
+    ['ACBU Online Resources tab', [['resources_title', 'Heading'], ['resources_sub', 'Line under the heading']]],
+    ['CDP Leaderboard tab', [['leaderboard_title', 'Heading'], ['leaderboard_sub', 'Line under the heading']]],
+    ['Request Comperes tab', [['compere_title', 'Heading'], ['compere_sub', 'Line under the heading']]],
+    ['Member login page', [['member_title', 'Heading'], ['member_sub', 'Line under the heading']]],
+    ['About tab', [['about_introEyebrow', 'Small title above the introduction'], ['about_visionLabel', 'Vision box title'], ['about_missionLabel', 'Mission box title'], ['about_histEyebrow', 'History: small title'], ['about_histTitle', 'History: heading'], ['about_mastersEyebrow', 'Masters: small title'], ['about_mastersTitle', 'Masters: heading'], ['about_offEyebrow', 'Officials: small title'], ['about_offTitle', 'Officials: heading'], ['about_execTitle', 'Sub heading for the first group of officials'], ['about_nonExecTitle', 'Sub heading for the other officials']]],
+    ['Footer (bottom of every page)', [['footer_initiative', 'Initiative line'], ['footer_credit', 'Credit line']]]
+  ];
   const ARCH_TYPES = ['Video', 'Photo', 'Document', 'Audio', 'Other'];
   const INTERNAL_LINK = /^\/?(isac|about|news|projects|sports|archives|compere)\/?$/i;
   const lbBoards = () => [1, 2, 3, 4, 5].map(n => ({ title: 'Leaderboard ' + n, lists: lbLists() }));
@@ -374,6 +404,8 @@
       resources: [{ id: uid(), title: 'Sample Resource', category: 'General', description: 'Add links to documents, recordings, guides and more.', link: '' }],
       leaderboard: [],
       archives: [],
+      texts: {},
+      bannerHide: {},
       isac: { title: 'ISAC', tagline: 'Organised by the Broadcasting Unit of Ananda College', about: '', siteUrl: 'https://isac.acbuonline.lk', history: [], winners: [], gallery: [] },
       theme: themeBlank(),
       leaderboards: lbBoards(),
@@ -419,6 +451,9 @@
     if (db.site && /^welcome to our community$/i.test(db.site.tagline || '')) db.site.tagline = TAGLINE;
     if (!db.sports) db.sports = defaults().sports;
     db.theme = Object.assign(themeBlank(), db.theme || {});
+    if (!db.texts || typeof db.texts !== 'object') db.texts = {};
+    if (!db.bannerHide || typeof db.bannerHide !== 'object') db.bannerHide = {};
+    if (db.about.execCount === undefined) db.about.execCount = 8;
     db.isac = Object.assign(defaults().isac, db.isac || {});
     ['history', 'winners', 'gallery'].forEach(k => { if (!Array.isArray(db.isac[k])) db.isac[k] = []; });
     if (!Array.isArray(db.archives)) db.archives = [];
@@ -512,7 +547,7 @@
     const m = member();
     const items = Object.entries(routes).filter(([k, r]) => r.label && (!r.auth || m));
     $('#nav').classList.toggle('dense', items.length > 5);
-    $('#nav').innerHTML = items.map(([k, r]) => `<a href="#${k}" class="${k === active ? 'active' : ''}">${esc(r.label)}</a>`).join('');
+    $('#nav').innerHTML = items.map(([k, r]) => `<a href="#${k}" class="${k === active ? 'active' : ''}">${esc(tx('nav_' + k) || r.label)}</a>`).join('');
     const social = [['facebook', ICON_FB, 'Facebook'], ['instagram', ICON_IG, 'Instagram']]
       .filter(([k]) => db.site[k]).map(([k, svg, n]) => `<a class="social" href="${esc(safeUrl(db.site[k]))}" target="_blank" rel="noopener" aria-label="${n}">${svg}</a>`).join('');
     const acct = m
@@ -535,6 +570,8 @@
     $('#footName').textContent = db.site.name;
     $('#footContact').innerHTML = db.site.contactEmail ? `Contact: <a href="mailto:${esc(db.site.contactEmail)}">${esc(db.site.contactEmail)}</a>` : '';
     $('#footYear').textContent = new Date().getFullYear();
+    $('#footInitiative').textContent = tx('footer_initiative');
+    $('#footCredit').textContent = tx('footer_credit');
     document.title = db.site.name;
   }
 
@@ -577,7 +614,7 @@
     const soon = soonFor(name);
     document.body.classList.toggle('is-soon', soon);
     document.body.classList.remove('booting');
-    document.title = (!soon && routes[name].label ? routes[name].label + ' | ' : '') + ((db.site && db.site.name) || 'ACBU');
+    document.title = (!soon && routes[name].label ? (tx('nav_' + name) || routes[name].label) + ' | ' : '') + ((db.site && db.site.name) || 'ACBU');
     if (soon) { app.innerHTML = viewSoon(); return; }
     app.innerHTML = (HAS_CRYPTO ? '' : `<div class="wrap" style="padding-top:20px"><div class="note">Encryption is unavailable here. Open the site over https:// or http://localhost so sign-up and requests can work.</div></div>`) + routes[name].render();
     startHero();
@@ -607,8 +644,16 @@
 
   const secHead = (eyebrow, title, lead, h = 'h2') => `<div class="sec-head"><div class="eyebrow">${esc(eyebrow)}</div><${h}>${esc(title)}</${h}>${lead ? `<p class="lead">${esc(lead)}</p>` : ''}</div>`;
   const BANNER_KEYS = { news: 'News', projects: 'Projects', sports: 'ACBU Sports', resources: 'ACBU Online Resources', leaderboard: 'CDP Leaderboard', compere: 'Request Comperes', member: 'Member Login', isac: 'ISAC', archives: 'Archives' };
+  // Banner words are set in two lines like the ACBU banner artwork: a small first line and a big second line.
+  // One-word titles get "ACBU" on the small line (ACBU / NEWS); longer titles split after the first word (REQUEST / COMPERES).
+  const bannerWords = t => { const w = String(t || '').trim().split(/\s+/).filter(Boolean); return w.length > 1 ? [w[0], w.slice(1).join(' ')] : ['ACBU', w[0] || '']; };
+  const bannerTitleHtml = t => {
+    const [a, b] = bannerWords(t);
+    const big = Math.min(17.1, 147 / Math.max(8, b.length)).toFixed(1), small = Math.min(9.7, 140 / Math.max(8, a.length)).toFixed(1);
+    return `<span class="bt-small" style="--bt-small:${small}vw">${esc(a)}</span><span class="bt-big" style="--bt-big:${big}vw">${esc(b)}</span>`;
+  };
   const pageTop = (eyebrow, title, lead, key, bt0) => key
-    ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt ? `<h1 class="banner-title">${esc(bt.title)}</h1>${bt.sub ? `<p class="banner-sub">${esc(bt.sub)}</p>` : ''}` : ''}</div></section>${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') })
+    ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'} ${db.bannerHide && db.bannerHide[key] === 'Hide text' ? 'no-text' : ''} ${safeImg(db.banners && db.banners[key]) ? 'has-img' : ''}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt && !(db.bannerHide && db.bannerHide[key] === 'Hide text') ? `<h1 class="banner-title">${bannerTitleHtml(bt.title)}</h1>` : ''}</div></section>${bt && bt.sub ? `<div class="wrap banner-lead"><p>${esc(bt.sub)}</p></div>` : ''}${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || (TEXT_DEFAULTS[key + '_title'] !== undefined ? { title: tx(key + '_title'), sub: (key === 'member' && !lead) ? title : tx(key + '_sub') } : { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') }))
     : `<div class="wrap">${secHead(eyebrow, title, lead, 'h1')}</div>`;
   const photo = (src, name) => safeImg(src) ? `<img class="photo" src="${esc(src)}" alt="${esc(name)}" loading="lazy">` : `<div class="photo">${esc(initials(name))}</div>`;
 
@@ -625,19 +670,22 @@
 
     const intro = `<section class="sec"><div class="wrap split intro-split">
       <div class="collage">${[1, 2, 3, 4].map(n => `<div class="ph ph${n}" ${safeImg(a['photo' + n]) ? `style="background-image:url('${esc(cssUrl(a['photo' + n]))}')"` : ''}>${safeImg(a['photo' + n]) ? '' : 'Photo ' + n}</div>`).join('')}</div>
-      <div><div class="eyebrow">What is ACBU</div><h2>${esc(a.introTitle)}</h2><div class="prose">${esc(a.intro)}</div>${a.quote ? `<blockquote>${esc(a.quote)}</blockquote>` : ''}</div>
+      <div><div class="eyebrow">${esc(tx('about_introEyebrow'))}</div><h2>${esc(a.introTitle)}</h2><div class="prose">${esc(a.intro)}</div>${a.quote ? `<blockquote>${esc(a.quote)}</blockquote>` : ''}</div>
     </div></section>`;
 
-    const vm = (a.vision || a.mission) ? `<section class="sec vm-sec"><div class="wrap"><div class="vm-grid">${[['Our vision', a.vision], ['Our mission', a.mission]].filter(x => x[1]).map(x => `<div class="vm-card"><div class="vm-label">${x[0]}</div><p>${esc(x[1])}</p></div>`).join('')}</div></div></section>` : '';
+    const vm = (a.vision || a.mission) ? `<section class="sec vm-sec"><div class="wrap"><div class="vm-grid">${[[tx('about_visionLabel'), a.vision], [tx('about_missionLabel'), a.mission]].filter(x => x[1]).map(x => `<div class="vm-card"><div class="vm-label">${esc(x[0])}</div><p>${esc(x[1])}</p></div>`).join('')}</div></div></section>` : '';
 
-    const history = `<section class="sec"><div class="wrap">${secHead('History', 'How we got here')}
+    const history = `<section class="sec"><div class="wrap">${secHead(tx('about_histEyebrow'), tx('about_histTitle'))}
       ${a.historyText ? `<div class="prose history-text">${esc(a.historyText)}</div>` : '<div class="empty">History coming soon.</div>'}</div></section>`;
 
-    const masters = `<section class="sec" style="background:#fff"><div class="wrap">${secHead('Guidance', 'Masters in charge')}
+    const masters = `<section class="sec" style="background:#fff"><div class="wrap">${secHead(tx('about_mastersEyebrow'), tx('about_mastersTitle'))}
       ${a.masters.length ? `<div class="grid people-row masters-row">${a.masters.map(m => `<div class="person">${photo(m.photo, m.name)}<h3>${esc(m.name)}</h3><div class="role">${esc(m.role)}</div><p>${esc(m.bio)}</p></div>`).join('')}</div>` : '<div class="empty">No masters listed yet.</div>'}</div></section>`;
 
-    const officials = `<section class="sec"><div class="wrap">${secHead('Leadership', 'Board of officials')}
-      ${a.officials.length ? `<div class="grid people-row officials-row">${a.officials.map(m => `<div class="person">${photo(m.photo, m.name)}<h3>${esc(m.name)}</h3><div class="role">${esc(m.role)}</div></div>`).join('')}</div>` : '<div class="empty">No officials listed yet.</div>'}</div></section>`;
+    const nExec = Math.max(0, Math.min(a.officials.length, Number(a.execCount) || 0));
+    const offCard = m => `<div class="person">${photo(m.photo, m.name)}<h3>${esc(m.name)}</h3><div class="role">${esc(m.role)}</div></div>`;
+    const offGroup = (title, list, cls) => list.length ? `<h3 class="lb-medium off-sub">${esc(title)}</h3><div class="people-row off-row ${cls}">${list.map(offCard).join('')}</div>` : '';
+    const officials = `<section class="sec"><div class="wrap">${secHead(tx('about_offEyebrow'), tx('about_offTitle'))}
+      ${a.officials.length ? offGroup(tx('about_execTitle'), a.officials.slice(0, nExec), 'off-exec') + offGroup(tx('about_nonExecTitle'), a.officials.slice(nExec), 'off-non') : '<div class="empty">No officials listed yet.</div>'}</div></section>`;
 
     return hero + intro + vm + history + masters + officials;
   }
@@ -844,8 +892,8 @@
     const picture = p => safeImg(p.image) ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : esc(initials(p.sport));
     const featHtml = p => `<article class="nf">${wrapLink(p, `<div class="nf-img">${picture(p)}<span class="nf-tag">${esc(p.sport)}</span></div><h3 class="nf-title">${esc(head(p))}</h3>`)}${sub(p) ? `<p class="nf-sub">${esc(sub(p))}</p>` : ''}<div class="nf-meta">${esc(fmtDate(p.date))}</div></article>`;
     const listHtml = p => `<article class="nl">${wrapLink(p, `<div class="nl-img">${picture(p)}</div>`)}<div>${wrapLink(p, `<h4 class="nl-title">${esc(head(p))}</h4>`)}<div class="nf-meta">${esc(p.sport)} · ${esc(fmtDate(p.date))}</div></div></article>`;
-    return pageTop('Sports', 'ACBU Sports', '', 'sports', { title: 'ACBU Sports', sub: 'Your one stop for all Ananda sports' }) + `<div class="wrap page" style="padding-top:0">
-      <section class="latest"><span class="label-box">Latest updates</span>
+    return pageTop('Sports', 'ACBU Sports', '', 'sports', { title: tx('sports_title'), sub: tx('sports_sub') }) + `<div class="wrap page" style="padding-top:0">
+      <section class="latest"><span class="label-box">${esc(tx('sports_latest'))}</span>
         ${scores.length ? `<div class="score-strip">${scores.map(scoreCard).join('')}</div>` : ''}
         ${feat.length ? `<div class="feat-grid">${feat.map(featHtml).join('')}</div>` : ''}
         ${rest.length ? `<div class="news-list">${rest.map(listHtml).join('')}</div>` : ''}
@@ -918,7 +966,7 @@
   const lbSections = bi => LB_MEDIA.flatMap(([m, ml]) => LB_DIVS.map(([d, dl]) => ({ path: `leaderboards.${bi}.lists.${m}_${d}`, title: `${ml} · ${dl}`, noun: 'Entry', blank: () => ({ id: uid(), name: '', points: 0, events: 0 }), label: 'name',
     fields: [{ k: 'name', l: 'Name' }, { k: 'points', l: 'Points', t: 'number' }, { k: 'events', l: 'Events', t: 'number' }] })));
   sections.lb = [0, 1, 2, 3, 4].flatMap(lbSections);   // lets the Add button find these lists
-  const ADMIN_TABS = [['hero', 'Home banner'], ['banners', 'Tab banners'], ['about', 'About'], ['news', 'News'], ['projects', 'Projects'], ['isac', 'ISAC'], ['sports', 'ACBU Sports'], ['archives', 'Archives'], ['resources', 'Resources'], ['leaderboard', 'Leaderboards'], ['theme', 'Colours'], ['requests', 'Compere Requests'], ['members', 'Members'], ['settings', 'Settings']];
+  const ADMIN_TABS = [['hero', 'Home banner'], ['banners', 'Tab banners'], ['texts', 'Page texts'], ['about', 'About'], ['news', 'News'], ['projects', 'Projects'], ['isac', 'ISAC'], ['sports', 'ACBU Sports'], ['archives', 'Archives'], ['resources', 'Resources'], ['leaderboard', 'Leaderboards'], ['theme', 'Colours'], ['requests', 'Compere Requests'], ['members', 'Members'], ['settings', 'Settings']];
 
   function fieldHtml(path, i, f, val) {
     const a = `data-path="${path}" ${i !== undefined ? `data-i="${i}" data-k="${f.k}"` : ''}`;
@@ -969,6 +1017,10 @@
         ${fieldHtml('about.mission', undefined, { l: 'Mission of ACBU', t: 'textarea', rows: 4 }, db.about.mission)}
         ${[1, 2, 3, 4].map(n => fieldHtml('about.photo' + n, undefined, { l: 'About photo ' + n + ' (square 1:1, 1000 × 1000 px)', t: 'image' }, db.about['photo' + n])).join('')}
         ${fieldHtml('about.historyText', undefined, { l: 'History (plain text, use blank lines for paragraphs)', t: 'textarea', rows: 10 }, db.about.historyText)}</div></div>` + sections.about.map(listEditor).join('');
+    } else if (t === 'texts') {
+      body = `<div class="a-section card"><h2>Page texts <button class="btn small ghost" data-action="textsReset">Reset all texts</button></h2><p class="muted">Change the words on each tab. Empty a box to bring back the original wording. The text on photos and the news, projects and results themselves is edited in their own tabs.</p></div>`
+        + TEXT_GROUPS.map(([title, rows]) => `<div class="a-section card"><h2>${esc(title)}</h2><div class="row">${rows.map(([k, l]) => fieldHtml('texts.' + k, undefined, { l }, tx(k))).join('')}
+          ${title === 'About tab' ? fieldHtml('about.execCount', undefined, { l: 'How many officials are in the first group (taken from the top of the officials list)', t: 'number' }, db.about.execCount) : ''}</div></div>`).join('');
     } else if (t === 'isac') {
       body = `<div class="a-section card"><h2>ISAC page</h2><p class="muted">Visitors open this page from the ISAC card in the Projects tab (that card's link is <b>/isac</b>).</p><div class="row">
         ${fieldHtml('isac.title', undefined, { l: 'Page title' }, db.isac.title)}
@@ -1003,8 +1055,9 @@
       body = sections[t].map(listEditor).join('');
     } else if (t === 'banners') {
       body = `<div class="a-section card"><h2>Banner image for each tab</h2>
-        <p class="muted">Use a wide photo (about 1600 × 500). Leave a tab empty to keep the maroon design. The About tab banner is edited under "Home banner".</p>
-        <div class="row">${Object.entries(BANNER_KEYS).map(([k, l]) => fieldHtml('banners.' + k, undefined, { l: l + ' banner (wide strip, 1920 × 500 px)', t: 'image' }, db.banners[k])).join('')}</div></div>`;
+        <p class="muted">Use a wide picture, 1920 × 500 px. Leave a tab empty to keep the plain maroon banner with the heading written on it. If your picture already has the words on it, set "Banner words" to "Hide text" so they do not appear twice. The About tab banner is edited under "Home banner".</p>
+        ${Object.entries(BANNER_KEYS).map(([k, l]) => `<div class="banner-admin"><div class="row">${fieldHtml('banners.' + k, undefined, { l: l + ' banner (wide strip, 1920 × 500 px)', t: 'image' }, db.banners[k])}
+          ${fieldHtml('bannerHide.' + k, undefined, { l: 'Banner words', t: 'select', o: ['Show text', 'Hide text'] }, (db.bannerHide && db.bannerHide[k]) || 'Show text')}</div></div>`).join('')}</div>`;
     } else if (t === 'requests') {
       const rows = [...adminCache.requests].reverse();
       body = `<div class="a-section card"><h2>Compere requests (${rows.length})</h2>` + (rows.length ? rows.map(({ r, p }) => {
@@ -1070,6 +1123,7 @@
       case 'soonToggle': db.site.comingSoon = !soonOn(); save(); rerender(); break;
       case 'themeReset': db.theme[b.dataset.k] = ''; save(); rerender(); break;
       case 'themeResetAll': db.theme = themeBlank(); save(); rerender(); break;
+      case 'textsReset': if (confirm('Bring back the original wording on every tab?')) { db.texts = {}; save(); updateBrand(); rerender(); } break;
       case 'publish': await publishNow(); break;
       case 'preview': await openPreview(); break;
       case 'pvClose': { const m = document.getElementById('previewModal'); if (m) m.remove(); document.body.classList.remove('pv-open'); break; }
@@ -1130,7 +1184,7 @@
     if (t.type === 'number') v = Number(v) || 0;
     if (t.dataset.i !== undefined) get(t.dataset.path)[+t.dataset.i][t.dataset.k] = v; else setPath(t.dataset.path, v);
     save();
-    if (t.dataset.path.startsWith('site.')) updateBrand();
+    if (t.dataset.path.startsWith('site.') || t.dataset.path.startsWith('texts.')) updateBrand();
   });
 
   document.addEventListener('change', async e => {

@@ -1,0 +1,3 @@
+Put the Charine Demo font file in this folder and name it exactly:
+  CharineDemo.woff2   (best)   or   CharineDemo.otf   or   CharineDemo.ttf   or   CharineDemo.woff
+It is used for the big words on the tab banners (ACBU NEWS, ACBU PROJECTS ...).
