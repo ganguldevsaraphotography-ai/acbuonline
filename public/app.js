@@ -435,7 +435,7 @@
     root.setProperty('--gold-d', ok(t.accent) ? mixc(ok(t.accent), [0, 0, 0], .15) : '');
     root.setProperty('--bg', ok(t.pagebg));
     let css = '';
-    if (ok(t.banner)) css += `.hero-text h1, .hero-text p, .page-banner h1, .page-banner .banner-title, .banner-sub { color: ${ok(t.banner)} !important; }`;
+    if (ok(t.banner)) css += `.page-banner h1, .page-banner .banner-title, .banner-sub { color: ${ok(t.banner)} !important; }`;
     if (ok(t.menu)) css += `.nav a, .nav a:hover, .nav a.active, .act-link, .brand-text strong, .brand-text small, .nav-toggle { color: ${ok(t.menu)} !important; } .nav a:hover, .nav a.active { border-bottom-color: ${ok(t.menu)} !important; }`;
     let el = document.getElementById('themeStyle');
     if (!el) { el = document.createElement('style'); el.id = 'themeStyle'; document.head.appendChild(el); }
@@ -576,6 +576,7 @@
     const h = $('.site-header'), inner = $('.header-inner');
     h.classList.remove('collapsed');
     if (inner.scrollWidth > inner.clientWidth + 1) h.classList.add('collapsed');
+    document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px');   // the About banner fills the rest of the screen
   }
 
   function updateBrand() {
@@ -671,6 +672,41 @@
     : `<div class="wrap">${secHead(eyebrow, title, lead, 'h1')}</div>`;
   const photo = (src, name) => safeImg(src) ? `<img class="photo" src="${esc(src)}" alt="${esc(name)}" loading="lazy">` : `<div class="photo">${esc(initials(name))}</div>`;
 
+  /* ---------- Home page: a small look at each part of the site, above "Who we are" ---------- */
+  const homeHead = s => { const w = String(s || '').trim().split(/\s+/), last = w.pop(); return `${esc(w.join(' '))} <span>${esc(last)}</span>`; };
+  const homeItem = (tab, image, fallback, title, meta) => `<a class="hp-item" href="#${tab}">
+    <span class="hp-img">${safeImg(image) ? `<img src="${esc(image)}" alt="" loading="lazy">` : esc(initials(fallback))}</span>
+    <span class="hp-text"><strong>${esc(title)}</strong><small>${esc(meta)}</small></span></a>`;
+  // Archive items live in their own collection, so the home page fetches them after it is drawn.
+  let homeArchBusy = false;
+  function loadHomeArchives(shown) {
+    if (!FB_ON || homeArchBusy) return;
+    const need = shown.filter(x => IMG_REF.test(x.image || ''));
+    if (archLoaded && !need.length) return;
+    homeArchBusy = true;
+    (archLoaded ? resolveRefs(need) : loadArchives(false))
+      .then(() => { homeArchBusy = false; if (currentRoute() === 'about') rerender(); })
+      .catch(err => console.error(err));      // stays busy, so a failure is not retried in a loop
+  }
+  function homePreviews() {
+    const newest = list => [...list].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const joined = (...x) => x.filter(Boolean).join(' · ');
+    const card = (tab, heading, items) => hiddenFor(tab) ? '' : `<article class="hp-card">
+      <header><h2>${esc(heading)}</h2><a href="#${tab}">See all</a></header>
+      ${items.length ? items.join('') : '<p class="muted">Nothing here yet.</p>'}</article>`;
+    const arch = [...(db.archives || [])].sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || (b.created || 0) - (a.created || 0)).slice(0, 3);
+    if (!hiddenFor('archives')) loadHomeArchives(arch);
+    const sport = [
+      ...db.sports.scores.filter(x => x.status !== 'Full time').map(x => homeItem('sports', x.homeLogo, x.sport, `${x.home} vs ${x.away}`, joined(x.sport, x.status, fmtDate(x.date)))),
+      ...newest(db.sports.posts).map(x => homeItem('sports', x.image, x.sport, x.title || x.caption, joined(x.sport, fmtDate(x.date))))
+    ].slice(0, 3);
+    const cards = card('news', 'Latest news', newest(db.news).slice(0, 3).map(x => homeItem('news', x.image, x.platform, x.caption, joined(x.platform, fmtDate(x.date)))))
+      + card('projects', 'Projects', db.projects.slice(0, 3).map(x => homeItem('projects', x.image, x.title, x.title, x.status)))
+      + card('sports', 'ACBU Sports', sport)
+      + card('archives', 'Archives', arch.map(x => homeItem('archives', archThumb(x), x.type, x.title, joined(x.type, x.year))));
+    return cards ? `<section class="hp"><div class="wrap hp-grid">${cards}</div></section>` : '';
+  }
+
   /* ---------- Views ---------- */
   function viewAbout() {
     const a = db.about;
@@ -678,8 +714,8 @@
     const hero = `<section class="hero">
       ${slides.length > 1 ? `<div class="hero-dots-wrap wrap"><div class="hero-dots">${slides.map((s, i) => `<button class="hero-dot ${i === 0 ? 'active' : ''}" data-action="heroGo" data-i="${i}" aria-label="Slide ${i + 1}"></button>`).join('')}</div></div>` : ''}
       ${slides.map((s, i) => `<div class="hero-slide ${i === 0 ? 'active' : ''}" ${safeImg(s.image) ? `style="background-image:url('${esc(cssUrl(s.image))}')"` : ''}>
-        <div class="wrap hero-text">${s.eyebrow ? `<div class="eyebrow gold">${esc(s.eyebrow)}</div>` : ''}<h1>${esc(s.title)}</h1>${s.text ? `<p>${esc(s.text)}</p>` : ''}
-        <div class="hero-btns"><a class="btn" href="#news">News</a><a class="btn outline" href="#projects">Our projects</a><a class="btn outline" href="#sports">ACBU Sports</a><a class="btn outline" href="#compere">Request Comperes</a></div></div></div>`).join('')}
+        <div class="wrap hero-text">${s.eyebrow ? `<div class="eyebrow gold">${esc(s.eyebrow)}</div>` : ''}<h1>${homeHead(s.title)}</h1>${s.text ? `<p>${esc(s.text)}</p>` : ''}
+        </div></div>`).join('')}
     </section>`;
 
     const intro = `<section class="sec"><div class="wrap split intro-split">
@@ -701,7 +737,7 @@
     const officials = `<section class="sec"><div class="wrap">${secHead(tx('about_offEyebrow'), tx('about_offTitle'))}
       ${a.officials.length ? offGroup(tx('about_execTitle'), a.officials.slice(0, nExec), 'off-exec') + offGroup(tx('about_nonExecTitle'), a.officials.slice(nExec), 'off-non') : '<div class="empty">No officials listed yet.</div>'}</div></section>`;
 
-    return hero + intro + vm + history + masters + officials;
+    return hero + homePreviews() + intro + vm + history + masters + officials;
   }
 
   function viewNews() {
@@ -1119,6 +1155,8 @@
       <div class="a-section card"><h2>Coming soon page: ${soonOn() ? 'ON' : 'OFF'} <button class="btn small maroon" data-action="soonToggle">${soonOn() ? 'Switch off and show the site' : 'Switch on and hide the site'}</button></h2>
         <p class="muted">${soonOn() ? 'Visitors see only the coming soon page. You can still edit the site while logged in here.' : 'Visitors can see the full website.'}</p>
         <div class="row">${fieldHtml('site.soonText', undefined, { l: 'Message on the coming soon page' }, db.site.soonText || '')}</div></div>
+      <div class="a-section card"><h2>Welcome screen</h2><p class="muted">This picture fills the screen for a moment before the website appears. With no picture, the ACBU logo is shown.</p>
+        <div class="row">${fieldHtml('site.splashImage', undefined, { l: 'Welcome screen picture (1920 × 1080 px; keep important words in the middle for phones)', t: 'image' }, db.site.splashImage || '')}</div></div>
       ${FB_ON ? `<div class="pubbar" id="pubBar">${pubBarInner()}</div>` : ''}
       <div class="a-section card"><h2>Show or hide tabs</h2><p class="muted">Hidden tabs disappear from the menu and buttons for visitors. You still see them, marked "(hidden)". About is the home page, so it is always shown.</p>
         ${Object.entries(routes).filter(([k, r]) => r.label && k !== 'about').map(([k, r]) => `<div class="a-row-head"><strong>${esc(tx('nav_' + k) || r.label)}: ${tabHidden(k) ? 'HIDDEN' : 'shown'}</strong><button class="btn small ${tabHidden(k) ? 'maroon' : 'ghost'}" data-action="tabToggle" data-k="${k}">${tabHidden(k) ? 'Show tab' : 'Hide tab'}</button></div>`).join('')}</div>
@@ -1348,5 +1386,25 @@
   if (routes[location.hash.slice(1)]) history.replaceState(null, '', BASE + location.hash.slice(1) + Q);
   fixLinks();
   if (PREVIEW) document.body.classList.add('is-preview');
-  init().then(render);
+  /* ---------- Welcome screen ---------- */
+  const SPLASH_KEY = 'acbuSplash';      // remembered so the picture can show at once on the next visit
+  const splash = $('#splash');
+  function splashShow(url) {
+    const img = splash && splash.querySelector('img');
+    if (!img || !safeImg(url) || img.getAttribute('src') === url) return Promise.resolve();
+    return new Promise(done => { img.onload = () => { splash.classList.add('has-picture'); done(); }; img.onerror = done; img.src = url; });
+  }
+  function splashClose() { if (!splash) return; splash.classList.add('gone'); setTimeout(() => splash.remove(), 700); }
+  async function splashFinish() {
+    if (!splash) return;
+    const url = safeImg(db.site.splashImage);
+    try { if (url) localStorage.setItem(SPLASH_KEY, url); else localStorage.removeItem(SPLASH_KEY); } catch { /* storage full or blocked */ }
+    if (!url && splash.classList.contains('has-picture')) { splashClose(); return; }
+    await splashShow(url);
+    setTimeout(splashClose, url ? 2500 : 1200);
+  }
+  if (splash) splash.addEventListener('click', splashClose);
+  try { splashShow(localStorage.getItem(SPLASH_KEY)); } catch { /* storage blocked */ }
+
+  init().then(render).then(splashFinish);
 })();
