@@ -19,10 +19,10 @@
   const themeBlank = () => ({ heading: '', text: '', banner: '', menu: '', panel: '', accent: '', pagebg: '' });
   // Words on each tab. Anything an admin changes in Admin > Page texts overrides these originals.
   const TEXT_DEFAULTS = {
-    nav_about: 'About', nav_news: 'News', nav_projects: 'Projects', nav_sports: 'ACBU Sports', nav_archives: 'Archives', nav_resources: 'ACBU Online Resources', nav_leaderboard: 'CDP Leaderboard', nav_compere: 'Request Comperes',
+    nav_about: 'Home', nav_news: 'News', nav_projects: 'Projects', nav_sports: 'ACBU Sports', nav_archives: 'Archives', nav_resources: 'ACBU Online Resources', nav_leaderboard: 'CDP Leaderboard', nav_compere: 'Request Comperes',
     news_title: 'News', news_sub: 'Our newest posts from social media, in one place.',
     projects_title: 'Projects', projects_sub: 'Our ongoing, upcoming and completed projects.',
-    sports_title: 'ACBU Sports', sports_sub: 'Your one stop for all Ananda sports', sports_latest: 'Latest updates',
+    sports_title: 'ACBU Sports', sports_sub: 'Your one stop for all Ananda sports',
     archives_title: 'Archives', archives_sub: 'Videos, photos and memories from our past years.',
     resources_title: 'ACBU Online Resources', resources_sub: 'Learning material and tools for members.',
     leaderboard_title: 'CDP Leaderboard', leaderboard_sub: 'See how members rank.',
@@ -38,7 +38,7 @@
     ['Menu names (the tab names at the top)', [['nav_about', 'About'], ['nav_news', 'News'], ['nav_projects', 'Projects'], ['nav_sports', 'ACBU Sports'], ['nav_archives', 'Archives'], ['nav_resources', 'ACBU Online Resources'], ['nav_leaderboard', 'CDP Leaderboard'], ['nav_compere', 'Request Comperes']]],
     ['News tab', [['news_title', 'Heading'], ['news_sub', 'Line under the heading']]],
     ['Projects tab', [['projects_title', 'Heading'], ['projects_sub', 'Line under the heading']]],
-    ['ACBU Sports tab', [['sports_title', 'Heading'], ['sports_sub', 'Line under the heading'], ['sports_latest', 'Label on the maroon box']]],
+    ['ACBU Sports tab', [['sports_title', 'Heading'], ['sports_sub', 'Line under the heading']]],
     ['Archives tab', [['archives_title', 'Heading'], ['archives_sub', 'Line under the heading']]],
     ['ACBU Online Resources tab', [['resources_title', 'Heading'], ['resources_sub', 'Line under the heading']]],
     ['CDP Leaderboard tab', [['leaderboard_title', 'Heading'], ['leaderboard_sub', 'Line under the heading']]],
@@ -406,6 +406,7 @@
       archives: [],
       texts: {},
       bannerHide: {},
+      bannerPos: {},
       hiddenTabs: {},
       isac: { title: 'ISAC', tagline: 'Organised by the Broadcasting Unit of Ananda College', about: '', siteUrl: 'https://isac.acbuonline.lk', history: [], winners: [], gallery: [] },
       theme: themeBlank(),
@@ -454,6 +455,7 @@
     db.theme = Object.assign(themeBlank(), db.theme || {});
     if (!db.texts || typeof db.texts !== 'object') db.texts = {};
     if (!db.bannerHide || typeof db.bannerHide !== 'object') db.bannerHide = {};
+    if (!db.bannerPos || typeof db.bannerPos !== 'object') db.bannerPos = {};
     if (!db.hiddenTabs || typeof db.hiddenTabs !== 'object') db.hiddenTabs = {};
     if (db.about.execCount === undefined) db.about.execCount = 8;
     db.isac = Object.assign(defaults().isac, db.isac || {});
@@ -529,7 +531,7 @@
   let heroTimer = null;
 
   const routes = {
-    about: { label: 'About', render: viewAbout },
+    about: { label: 'Home', render: viewAbout },
     news: { label: 'News', render: viewNews },
     projects: { label: 'Projects', render: viewProjects },
     sports: { label: 'ACBU Sports', render: viewSports },
@@ -647,6 +649,22 @@
     window.scrollTo(0, 0);
   }
 
+  /* ---------- Phones: Masters in Charge and officials slide along by themselves ---------- */
+  let stripTouched = 0;
+  ['touchstart', 'touchmove', 'pointerdown', 'wheel'].forEach(type => app.addEventListener(type, e => {
+    if (e.target.closest && e.target.closest('.masters-row, .off-row')) stripTouched = Date.now();
+  }, { passive: true }));
+  setInterval(() => {
+    if (document.hidden || !window.matchMedia('(max-width: 820px)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (Date.now() - stripTouched < 5000) return;      // leave it alone while someone is swiping
+    document.querySelectorAll('.masters-row, .off-row').forEach(row => {
+      const box = row.getBoundingClientRect(), max = row.scrollWidth - row.clientWidth;
+      if (max < 4 || row.children.length < 2 || box.bottom < 0 || box.top > window.innerHeight) return;
+      const step = row.children[1].offsetLeft - row.children[0].offsetLeft;
+      row.scrollTo({ left: row.scrollLeft >= max - 24 ? 0 : row.scrollLeft + step, behavior: 'smooth' });
+    });
+  }, 2500);
+
   function startHero() {
     const slides = document.querySelectorAll('.hero-slide');
     if (slides.length < 2) return;
@@ -668,7 +686,7 @@
   // Both lines use the same type size as the About title (see styles.css).
   const bannerTitleHtml = t => bannerWords(t).map(x => `<span>${esc(x.toUpperCase())}</span>`).join(' ');
   const pageTop = (eyebrow, title, lead, key, bt0) => key
-    ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'} ${db.bannerHide && db.bannerHide[key] === 'Hide text' ? 'no-text' : ''} ${safeImg(db.banners && db.banners[key]) ? 'has-img' : ''}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}')"` : ''}><div class="wrap">${bt && !(db.bannerHide && db.bannerHide[key] === 'Hide text') ? `<h1 class="banner-title">${bannerTitleHtml(bt.title)}</h1>` : ''}</div></section>${bt && bt.sub ? `<div class="wrap banner-lead"><p>${esc(bt.sub)}</p></div>` : ''}${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || (TEXT_DEFAULTS[key + '_title'] !== undefined ? { title: tx(key + '_title'), sub: (key === 'member' && !lead) ? title : tx(key + '_sub') } : { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') }))
+    ? ((bt) => `<section class="page-banner ${bt ? '' : 'plain'} ${db.bannerHide && db.bannerHide[key] === 'Hide text' ? 'no-text' : ''} ${safeImg(db.banners && db.banners[key]) ? 'has-img' : ''}" ${safeImg(db.banners && db.banners[key]) ? `style="background-image:url('${esc(cssUrl(db.banners[key]))}');background-position:${pos(db.bannerPos[key + '_x'])}% ${pos(db.bannerPos[key + '_y'])}%"` : ''}><div class="wrap">${bt && !(db.bannerHide && db.bannerHide[key] === 'Hide text') ? `<h1 class="banner-title">${bannerTitleHtml(bt.title)}</h1>` : ''}</div></section>${bt && bt.sub ? `<div class="wrap banner-lead"><p>${esc(bt.sub)}</p></div>` : ''}${bt ? '' : `<div class="wrap page-intro">${secHead(eyebrow, title, lead, 'h2')}</div>`}`)(bt0 || (TEXT_DEFAULTS[key + '_title'] !== undefined ? { title: tx(key + '_title'), sub: (key === 'member' && !lead) ? title : tx(key + '_sub') } : { title: BANNER_KEYS[key] || title, sub: lead || (BANNER_KEYS[key] && BANNER_KEYS[key] !== title ? title : '') }))
     : `<div class="wrap">${secHead(eyebrow, title, lead, 'h1')}</div>`;
   const photo = (src, name) => safeImg(src) ? `<img class="photo" src="${esc(src)}" alt="${esc(name)}" loading="lazy">` : `<div class="photo">${esc(initials(name))}</div>`;
 
@@ -678,33 +696,18 @@
   const homeItem = (tab, image, fallback, title, meta) => `<a class="hp-item" href="#${tab}">
     <span class="hp-img">${safeImg(image) ? `<img src="${esc(image)}" alt="" loading="lazy">` : esc(initials(fallback))}</span>
     <span class="hp-text"><strong>${esc(title)}</strong><small>${esc(meta)}</small></span></a>`;
-  // Archive items live in their own collection, so the home page fetches them after it is drawn.
-  let homeArchBusy = false;
-  function loadHomeArchives(shown) {
-    if (!FB_ON || homeArchBusy) return;
-    const need = shown.filter(x => IMG_REF.test(x.image || ''));
-    if (archLoaded && !need.length) return;
-    homeArchBusy = true;
-    (archLoaded ? resolveRefs(need) : loadArchives(false))
-      .then(() => { homeArchBusy = false; if (currentRoute() === 'about') rerender(); })
-      .catch(err => console.error(err));      // stays busy, so a failure is not retried in a loop
-  }
   function homePreviews() {
     const newest = list => [...list].sort((a, b) => String(b.date).localeCompare(String(a.date)));
     const joined = (...x) => x.filter(Boolean).join(' · ');
-    const card = (tab, heading, items) => hiddenFor(tab) ? '' : `<article class="hp-card">
+    const card = (tab, heading, items) => hiddenFor(tab) ? '' : `<article class="hp-card hp-${tab}">
       <header><h2>${esc(heading)}</h2><a href="#${tab}">See all</a></header>
-      ${items.length ? items.join('') : '<p class="muted">Nothing here yet.</p>'}</article>`;
-    const arch = [...(db.archives || [])].sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || (b.created || 0) - (a.created || 0)).slice(0, 3);
-    if (!hiddenFor('archives')) loadHomeArchives(arch);
+      ${items.length ? `<div class="hp-list">${items.join('')}</div>` : '<p class="muted">Nothing here yet.</p>'}</article>`;
     const sport = [
       ...db.sports.scores.filter(x => x.status !== 'Full time').map(x => homeItem('sports', x.homeLogo, x.sport, `${x.home} vs ${x.away}`, joined(x.sport, x.status, fmtDate(x.date)))),
       ...newest(db.sports.posts).map(x => homeItem('sports', x.image, x.sport, x.title || x.caption, joined(x.sport, fmtDate(x.date))))
     ].slice(0, 3);
     const cards = card('news', 'Latest news', newest(db.news).slice(0, 3).map(x => homeItem('news', x.image, x.platform, x.caption, joined(x.platform, fmtDate(x.date)))))
-      + card('projects', 'Projects', db.projects.slice(0, 3).map(x => homeItem('projects', x.image, x.title, x.title, x.status)))
-      + card('sports', 'ACBU Sports', sport)
-      + card('archives', 'Archives', arch.map(x => homeItem('archives', archThumb(x), x.type, x.title, joined(x.type, x.year))));
+      + card('sports', 'ACBU Sports', sport);
     return cards ? `<section class="hp"><div class="wrap hp-grid">${cards}</div></section>` : '';
   }
 
@@ -719,7 +722,7 @@
         const voice = i === 1, title = voice && (!s.title || s.title === TAGLINE) ? 'The Voice of Ananda' : s.title;
         const head = voice && /^the voice of ananda$/i.test(title.trim()) ? 'The Voice<br>of <span>Ananda</span>' : homeHead(title);
         return `<div class="hero-slide ${i === 0 ? 'active' : ''} ${voice ? 'voice' : ''}">
-        ${safeImg(s.image) ? `<div class="hero-pic" style="background-image:url('${esc(cssUrl(s.image))}')"></div>` : ''}
+        ${safeImg(s.image) ? `<div class="hero-pic" style="background-image:url('${esc(cssUrl(s.image))}');background-position:${pos(s.posx)}% ${pos(s.posy)}%"></div>` : ''}
         <div class="wrap hero-text">${s.eyebrow ? `<div class="eyebrow gold">${esc(s.eyebrow)}</div>` : ''}<div class="hero-tag" aria-hidden="true">#ACBUONLINE</div><h1>${head}</h1>${s.text ? `<p>${esc(s.text)}</p>` : ''}
         </div></div>`; }).join('')}
     </section>`;
@@ -949,7 +952,7 @@
     const featHtml = p => `<article class="nf">${wrapLink(p, `<div class="nf-img">${picture(p)}<span class="nf-tag">${esc(p.sport)}</span></div><h3 class="nf-title">${esc(head(p))}</h3>`)}${sub(p) ? `<p class="nf-sub">${esc(sub(p))}</p>` : ''}<div class="nf-meta">${esc(fmtDate(p.date))}</div></article>`;
     const listHtml = p => `<article class="nl">${wrapLink(p, `<div class="nl-img">${picture(p)}</div>`)}<div>${wrapLink(p, `<h4 class="nl-title">${esc(head(p))}</h4>`)}<div class="nf-meta">${esc(p.sport)} · ${esc(fmtDate(p.date))}</div></div></article>`;
     return pageTop('Sports', 'ACBU Sports', '', 'sports', { title: tx('sports_title'), sub: tx('sports_sub') }) + `<div class="wrap page" style="padding-top:0">
-      <section class="latest"><span class="label-box">${esc(tx('sports_latest'))}</span>
+      <section class="latest no-label">
         ${scores.length ? `<div class="score-strip">${scores.map(scoreCard).join('')}</div>` : ''}
         ${feat.length ? `<div class="feat-grid">${feat.map(featHtml).join('')}</div>` : ''}
         ${rest.length ? `<div class="news-list">${rest.map(listHtml).join('')}</div>` : ''}
@@ -1001,7 +1004,7 @@
           { k: 'date', l: 'Date', t: 'date' }, { k: 'time', l: 'Time (e.g. 3:30 PM)' }, { k: 'venue', l: 'Venue' },
           { k: 'note', l: 'Live update (short)', t: 'textarea', max: 240 },
           { k: 'recap', l: 'Post-game recap / summary', t: 'textarea', rows: 6, max: 2000 }] },
-      { path: 'sports.posts', title: 'Sports posts (shown in the Latest updates feed)', noun: 'Post', front: true, blank: () => ({ id: uid(), sport: '', title: '', caption: '', image: '', link: '', date: today() }), label: 'title',
+      { path: 'sports.posts', title: 'Sports posts (shown on the ACBU Sports page)', noun: 'Post', front: true, blank: () => ({ id: uid(), sport: '', title: '', caption: '', image: '', link: '', date: today() }), label: 'title',
         fields: [{ k: 'sport', l: 'Sport' }, { k: 'date', l: 'Date', t: 'date' }, { k: 'title', l: 'Headline', t: 'text' }, { k: 'caption', l: 'Short caption', t: 'textarea', max: 260 }, { k: 'image', l: 'Image (16:10, 1280 × 800 px)', t: 'image' }, { k: 'link', l: 'Link (optional)', t: 'url' }] }
     ],
     projects: [{ path: 'projects', title: 'Projects', noun: 'Project', blank: () => ({ id: uid(), title: '', status: 'Ongoing', description: '', image: '', link: '' }), label: 'title',
@@ -1023,6 +1026,16 @@
     fields: [{ k: 'name', l: 'Name' }, { k: 'points', l: 'Points', t: 'number' }, { k: 'events', l: 'Events', t: 'number' }] })));
   sections.lb = [0, 1, 2, 3, 4].flatMap(lbSections);   // lets the Add button find these lists
   const ADMIN_TABS = [['hero', 'Home banner'], ['banners', 'Tab banners'], ['texts', 'Page texts'], ['about', 'About'], ['news', 'News'], ['projects', 'Projects'], ['isac', 'ISAC'], ['sports', 'ACBU Sports'], ['archives', 'Archives'], ['resources', 'Resources'], ['leaderboard', 'Leaderboards'], ['theme', 'Colours'], ['requests', 'Compere Requests'], ['members', 'Members'], ['settings', 'Settings']];
+
+  // Which part of a cropped banner picture stays in view: 0 to 100 across and down (50 is the middle).
+  const pos = v => { const n = Number(v); return v === undefined || v === '' || !Number.isFinite(n) ? 50 : Math.max(0, Math.min(100, n)); };
+  function posPicker(image, shape, xAttr, yAttr, x, y) {
+    if (!safeImg(image)) return '';
+    const slider = (axis, label, attr, v) => `<label class="fld"><span>${label}</span><input type="range" min="0" max="100" data-axis="${axis}" ${attr} value="${pos(v)}"></label>`;
+    return `<div class="pos-box wide"><span class="muted">Part of the picture shown (a slider only moves the picture if that side is being cut off)</span>
+      <div class="pos-prev" style="aspect-ratio:${shape};background-image:url('${esc(cssUrl(image))}');background-position:${pos(x)}% ${pos(y)}%"></div>
+      <div class="row">${slider('x', 'Left ↔ right', xAttr, x)}${slider('y', 'Top ↕ bottom', yAttr, y)}</div></div>`;
+  }
 
   function fieldHtml(path, i, f, val) {
     const a = `data-path="${path}" ${i !== undefined ? `data-i="${i}" data-k="${f.k}"` : ''}`;
@@ -1050,7 +1063,7 @@
             <button class="btn small ghost" title="Move up" data-action="up" data-path="${s.path}" data-i="${i}">↑</button>
             <button class="btn small ghost" title="Move down" data-action="down" data-path="${s.path}" data-i="${i}">↓</button>
             <button class="btn small danger" data-action="del" data-path="${s.path}" data-i="${i}">Delete</button></div></div>
-        <div class="row">${s.fields.map(f => fieldHtml(s.path, i, f, item[f.k])).join('')}</div></div>`).join('') : '<p class="muted">Nothing here yet.</p>'}
+        <div class="row">${s.fields.map(f => fieldHtml(s.path, i, f, item[f.k])).join('')}${s.path === 'hero' ? posPicker(item.image, '16 / 9', `data-path="hero" data-i="${i}" data-k="posx"`, `data-path="hero" data-i="${i}" data-k="posy"`, item.posx, item.posy) : ''}</div></div>`).join('') : '<p class="muted">Nothing here yet.</p>'}
     </div>`;
   }
 
@@ -1114,7 +1127,8 @@
       body = `<div class="a-section card"><h2>Banner image for each tab</h2>
         <p class="muted">Use a wide picture, 1920 × 500 px. Leave a tab empty to keep the plain maroon banner with the heading written on it. If your picture already has the words on it, set "Banner words" to "Hide text" so they do not appear twice. The About tab banner is edited under "Home banner".</p>
         ${Object.entries(BANNER_KEYS).map(([k, l]) => `<div class="banner-admin"><div class="row">${fieldHtml('banners.' + k, undefined, { l: l + ' banner (wide strip, 1920 × 500 px)', t: 'image' }, db.banners[k])}
-          ${fieldHtml('bannerHide.' + k, undefined, { l: 'Banner words', t: 'select', o: ['Show text', 'Hide text'] }, (db.bannerHide && db.bannerHide[k]) || 'Show text')}</div></div>`).join('')}</div>`;
+          ${fieldHtml('bannerHide.' + k, undefined, { l: 'Banner words', t: 'select', o: ['Show text', 'Hide text'] }, (db.bannerHide && db.bannerHide[k]) || 'Show text')}
+          ${posPicker(db.banners[k], '1920 / 500', `data-path="bannerPos.${k}_x"`, `data-path="bannerPos.${k}_y"`, db.bannerPos[k + '_x'], db.bannerPos[k + '_y'])}</div></div>`).join('')}</div>`;
     } else if (t === 'requests') {
       const rows = [...adminCache.requests].reverse();
       body = `<div class="a-section card"><h2>Compere requests (${rows.length})</h2>` + (rows.length ? rows.map(({ r, p }) => {
@@ -1164,7 +1178,7 @@
       <div class="a-section card"><h2>Welcome screen</h2><p class="muted">This picture fills the screen for a moment before the website appears. With no picture, the ACBU logo is shown.</p>
         <div class="row">${fieldHtml('site.splashImage', undefined, { l: 'Welcome screen picture (1920 × 1080 px; keep important words in the middle for phones)', t: 'image' }, db.site.splashImage || '')}</div></div>
       ${FB_ON ? `<div class="pubbar" id="pubBar">${pubBarInner()}</div>` : ''}
-      <div class="a-section card"><h2>Show or hide tabs</h2><p class="muted">Hidden tabs disappear from the menu and buttons for visitors. You still see them, marked "(hidden)". About is the home page, so it is always shown.</p>
+      <div class="a-section card"><h2>Show or hide tabs</h2><p class="muted">Hidden tabs disappear from the menu and buttons for visitors. You still see them, marked "(hidden)". The Home tab is always shown.</p>
         ${Object.entries(routes).filter(([k, r]) => r.label && k !== 'about').map(([k, r]) => `<div class="a-row-head"><strong>${esc(tx('nav_' + k) || r.label)}: ${tabHidden(k) ? 'HIDDEN' : 'shown'}</strong><button class="btn small ${tabHidden(k) ? 'maroon' : 'ghost'}" data-action="tabToggle" data-k="${k}">${tabHidden(k) ? 'Show tab' : 'Hide tab'}</button></div>`).join('')}</div>
       <div class="admin-tabs">${ADMIN_TABS.map(([k, l]) => `<button class="pill ${t === k ? 'active' : ''}" data-action="adminTab" data-tab="${k}">${l}${(k === 'members' && pendingM) ? ` (${pendingM})` : ''}${(k === 'requests' && pendingR) ? ` (${pendingR})` : ''}</button>`).join('')}
         <button class="pill" data-action="adminlogout" style="margin-left:auto">Lock &amp; log out</button></div>${body}</div>`;
@@ -1244,7 +1258,8 @@
     if (t.id === 'archSearch') { state.archQ = t.value; state.archShown = 24; const l = $('#archList'); if (l) l.innerHTML = archCards(); return; }
     if (!t.dataset.path || t.type === 'file') return;
     let v = t.value;
-    if (t.type === 'number') v = Number(v) || 0;
+    if (t.type === 'number' || t.type === 'range') v = Number(v) || 0;
+    if (t.type === 'range') { const box = t.closest('.pos-box'), at = a => box.querySelector(`[data-axis="${a}"]`).value; box.querySelector('.pos-prev').style.backgroundPosition = `${at('x')}% ${at('y')}%`; }
     if (t.dataset.i !== undefined) get(t.dataset.path)[+t.dataset.i][t.dataset.k] = v; else setPath(t.dataset.path, v);
     save();
     if (t.dataset.path.startsWith('site.') || t.dataset.path.startsWith('texts.')) updateBrand();
