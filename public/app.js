@@ -420,7 +420,9 @@
   const adminCache = { members: [], requests: [] };
 
   // Font colours chosen in Admin > Font colours. Empty = the original colour.
+  const VOICE_FONT = 'Voice of Ananda (bold italic)';      // Admin > Title font
   function applyTheme() {
+    document.documentElement.classList.toggle('voice-font', !!(db && db.site && db.site.headFont === VOICE_FONT));
     const t = (db && db.theme) || {};
     const ok = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '';
     const root = document.documentElement.style;
@@ -1175,6 +1177,8 @@
       <div class="a-section card"><h2>Coming soon page: ${soonOn() ? 'ON' : 'OFF'} <button class="btn small maroon" data-action="soonToggle">${soonOn() ? 'Switch off and show the site' : 'Switch on and hide the site'}</button></h2>
         <p class="muted">${soonOn() ? 'Visitors see only the coming soon page. You can still edit the site while logged in here.' : 'Visitors can see the full website.'}</p>
         <div class="row">${fieldHtml('site.soonText', undefined, { l: 'Message on the coming soon page' }, db.site.soonText || '')}</div></div>
+      <div class="a-section card"><h2>Title font</h2><p class="muted">Used for the Home headlines and the big words on every tab banner.</p>
+        <div class="row">${fieldHtml('site.headFont', undefined, { l: 'Font', t: 'select', o: ['Charine Demo', VOICE_FONT] }, db.site.headFont || 'Charine Demo')}</div></div>
       <div class="a-section card"><h2>Welcome screen</h2><p class="muted">This picture fills the screen for a moment before the website appears. With no picture, the ACBU logo is shown.</p>
         <div class="row">${fieldHtml('site.splashImage', undefined, { l: 'Welcome screen picture (1920 × 1080 px; keep important words in the middle for phones)', t: 'image' }, db.site.splashImage || '')}</div></div>
       ${FB_ON ? `<div class="pubbar" id="pubBar">${pubBarInner()}</div>` : ''}
