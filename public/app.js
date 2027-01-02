@@ -1035,7 +1035,7 @@
     if (!safeImg(image)) return '';
     const slider = (axis, label, attr, v) => `<label class="fld"><span>${label}</span><input type="range" min="0" max="100" data-axis="${axis}" ${attr} value="${pos(v)}"></label>`;
     return `<div class="pos-box wide"><span class="muted">Part of the picture shown (a slider only moves the picture if that side is being cut off)</span>
-      <div class="pos-prev" style="aspect-ratio:${shape};background-image:url('${esc(cssUrl(image))}');background-position:${pos(x)}% ${pos(y)}%"></div>
+      <div class="pos-prev${shape === '9 / 16' ? ' tall' : ''}" style="aspect-ratio:${shape};background-image:url('${esc(cssUrl(image))}');background-position:${pos(x)}% ${pos(y)}%"></div>
       <div class="row">${slider('x', 'Left ↔ right', xAttr, x)}${slider('y', 'Top ↕ bottom', yAttr, y)}</div></div>`;
   }
 
@@ -1065,7 +1065,7 @@
             <button class="btn small ghost" title="Move up" data-action="up" data-path="${s.path}" data-i="${i}">↑</button>
             <button class="btn small ghost" title="Move down" data-action="down" data-path="${s.path}" data-i="${i}">↓</button>
             <button class="btn small danger" data-action="del" data-path="${s.path}" data-i="${i}">Delete</button></div></div>
-        <div class="row">${s.fields.map(f => fieldHtml(s.path, i, f, item[f.k])).join('')}${s.path === 'hero' ? posPicker(item.image, '16 / 9', `data-path="hero" data-i="${i}" data-k="posx"`, `data-path="hero" data-i="${i}" data-k="posy"`, item.posx, item.posy) : ''}</div></div>`).join('') : '<p class="muted">Nothing here yet.</p>'}
+        <div class="row">${s.fields.map(f => fieldHtml(s.path, i, f, item[f.k])).join('')}${s.path === 'hero' ? posPicker(item.image, '9 / 16', `data-path="hero" data-i="${i}" data-k="posx"`, `data-path="hero" data-i="${i}" data-k="posy"`, item.posx, item.posy) : ''}</div></div>`).join('') : '<p class="muted">Nothing here yet.</p>'}
     </div>`;
   }
 
