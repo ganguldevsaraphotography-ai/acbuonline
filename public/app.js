@@ -673,7 +673,8 @@
   const photo = (src, name) => safeImg(src) ? `<img class="photo" src="${esc(src)}" alt="${esc(name)}" loading="lazy">` : `<div class="photo">${esc(initials(name))}</div>`;
 
   /* ---------- Home page: a small look at each part of the site, above "Who we are" ---------- */
-  const homeHead = s => { const w = String(s || '').trim().split(/\s+/), last = w.pop(); return `${esc(w.join(' '))} <span>${esc(last)}</span>`; };
+  // The headline turns gold from the word "Ananda" to the end (ANANDA COLLEGE). Without that word, only the last word does.
+  const homeHead = s => { const w = String(s || '').trim().split(/\s+/), i = w.map(x => /^ananda/i.test(x)).lastIndexOf(true), at = i < 0 ? w.length - 1 : i; return `${esc(w.slice(0, at).join(' '))} <span>${esc(w.slice(at).join(' '))}</span>`; };
   const homeItem = (tab, image, fallback, title, meta) => `<a class="hp-item" href="#${tab}">
     <span class="hp-img">${safeImg(image) ? `<img src="${esc(image)}" alt="" loading="lazy">` : esc(initials(fallback))}</span>
     <span class="hp-text"><strong>${esc(title)}</strong><small>${esc(meta)}</small></span></a>`;
@@ -713,9 +714,14 @@
     const slides = db.hero.length ? db.hero : [{ eyebrow: '', title: db.site.tagline || TAGLINE, text: '', image: '' }];
     const hero = `<section class="hero">
       ${slides.length > 1 ? `<div class="hero-dots-wrap wrap"><div class="hero-dots">${slides.map((s, i) => `<button class="hero-dot ${i === 0 ? 'active' : ''}" data-action="heroGo" data-i="${i}" aria-label="Slide ${i + 1}"></button>`).join('')}</div></div>` : ''}
-      ${slides.map((s, i) => `<div class="hero-slide ${i === 0 ? 'active' : ''}" ${safeImg(s.image) ? `style="background-image:url('${esc(cssUrl(s.image))}')"` : ''}>
-        <div class="wrap hero-text">${s.eyebrow ? `<div class="eyebrow gold">${esc(s.eyebrow)}</div>` : ''}<h1>${homeHead(s.title)}</h1>${s.text ? `<p>${esc(s.text)}</p>` : ''}
-        </div></div>`).join('')}
+      ${slides.map((s, i) => {
+        // The second slide is the "Voice of Ananda" slide. A title typed in Admin still wins over these words.
+        const voice = i === 1, title = voice && (!s.title || s.title === TAGLINE) ? 'The Voice of Ananda' : s.title;
+        const head = voice && /^the voice of ananda$/i.test(title.trim()) ? 'The Voice<br>of <span>Ananda</span>' : homeHead(title);
+        return `<div class="hero-slide ${i === 0 ? 'active' : ''} ${voice ? 'voice' : ''}">
+        ${safeImg(s.image) ? `<div class="hero-pic" style="background-image:url('${esc(cssUrl(s.image))}')"></div>` : ''}
+        <div class="wrap hero-text">${s.eyebrow ? `<div class="eyebrow gold">${esc(s.eyebrow)}</div>` : ''}<div class="hero-tag" aria-hidden="true">#ACBUONLINE</div><h1>${head}</h1>${s.text ? `<p>${esc(s.text)}</p>` : ''}
+        </div></div>`; }).join('')}
     </section>`;
 
     const intro = `<section class="sec"><div class="wrap split intro-split">
